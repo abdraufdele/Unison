@@ -31,6 +31,40 @@ make foundry-verify
 make foundry-action ACTION=read
 ```
 
+## Local Safe treasury acceptance
+
+Run `make init prerequisites build` with the pinned toolchain, then `make safe-rehearse` for an isolated end-to-end run. It starts its own disposable Anvil, mines the draft and acceptance, checks failure and replay cases, writes receipts to the reported ignored directory, and stops the node. The following commands allow each actor to operate separately on a running local node.
+
+```sh
+mkdir -p .local/ops
+export SAFE_RUN="$(mktemp -d "$PWD/.local/ops/accept-XXXXXX")"
+export IPC="$SAFE_RUN/node.ipc" MANIFEST="$SAFE_RUN/manifest.json" PACKAGE="$SAFE_RUN/accept.json"
+# In a second terminal with the same IPC value, run: make local-node PORT=0 IPC="$IPC"
+make safe-draft-local
+make safe-prepare
+make -s safe-inspect
+```
+
+The demo executor and manager are node accounts 0 and 1. The next three accounts own the Safe. Each signer opens the same manifest and package, independently runs `make -s safe-inspect`, reviews the chain, vault, Safe, revision/hash, operation, calldata, zero value and reimbursement fields, then supplies the displayed digest and their own public address. Use a fresh output file for each signature. The local fixture uses Anvil's EIP-712 RPC on an owner-private IPC socket. Signing with `ACCOUNT=<matching Foundry keystore name>` uses Cast's raw-digest signer. The rehearsal exercises the disposable RPC signer.
+
+```sh
+# First owner, after inspection
+make safe-sign OWNER="<first owner address>" REVIEWED_DIGEST="<reviewed hash>" SIGNATURE="$SAFE_RUN/a.json"
+# Second owner, after their own inspection
+make safe-sign OWNER="<second owner address>" REVIEWED_DIGEST="<reviewed hash>" SIGNATURE="$SAFE_RUN/b.json"
+# Executor, with the two saved signature files
+make safe-execute-local SIGNATURE_A="$SAFE_RUN/a.json" SIGNATURE_B="$SAFE_RUN/b.json"
+make -s safe-verify
+```
+
+**Package.** `unison.safe-accept.v1` is JSON with decimal-string integers, checksummed addresses and hex bytes. It identifies the deployment by chain ID, run ID, deployment block hash, Safe and vault. It includes the manager, owners, threshold, current revision/terms hash, observation block number/hash and readable action. Its `transaction` is the ten-field Safe v1.4.1 message. The target is the vault, operation is CALL, and data is `0xe4725ba1` followed by exactly one current terms hash. Value, gas fields, gas token and refund receiver are zero. Each stage regenerates the package and compares the EIP-712 digest against the deployed Safe at the observed block. Signing and execution also recheck live state. Detached `unison.safe-accept.v1.signature` files contain the digest, owner and one 65-byte low-s EOA signature with v=27/28. The executor recovers both owners and sorts the signatures by address.
+
+**Commitments.** Safe enforces its chain/proxy domain, transaction fields, nonce and threshold. The vault enforces the expected terms hash, role and open consent window. The observation block, explanation and displayed ownership summary guide review. The observation time gives the signatures no extra expiry. The Safe nonce orders its signed calls. The executor nonce identifies the outer transaction and its possible replacement. The proxy's EVM account nonce participates in vault creation only.
+
+**Verification and restart.** Successful acceptance requires a canonical single-transaction local block, exact outer input, `ExecutionSuccess` for the recomputed digest, the vault's `PartyAccepted` event for this treasury and revision, consent changing from zero, and the correct Safe nonce increment. At the parent and receipt blocks the verifier compares principal, escrow budget, manager consent, activation, position, token balances and allowances. Keep the manifest and its sibling `safe-<digest>.submission.json` together. The executor reserves that journal before submission and records the hash before waiting. After a timeout, run `safe-verify`. It resolves a missing hash by recorded executor/nonce and exact input over at most 256 local blocks. A pending, missing, replaced or ambiguous result requires manual reconciliation. Preserve the journal. A confirmed outer revert leaves the Safe nonce available. An inner failure consumes it. Inspect state and prepare fresh signatures for changed bytes or nonce. Execution refuses to overwrite a previous intent for the same digest.
+
+The supported deployment profile is the unfunded Safe-owned mock draft created by `safe-draft-local`. The existing deployment manifest retains all infrastructure, nested vault creation, hook installation and binding receipts. An interrupted draft keeps its partial journal for inspection. Automatic draft resumption, a public receipt verifier and actions beyond acceptance remain pending. [Local execution evidence](DEVELOPMENT-EVIDENCE.md#mined-local-safe-acceptance)
+
 ## Public configuration and signer selection
 
 Use network config under `config/` or an ignored reviewed copy under `.local/ops/`. Set `UNISON_RPC_URL` privately for a credential-bearing provider. Leave shell tracing off. Forge receives the `unison_script` alias. The wrapper verifies the configured chain, pinned block hash, deployed PoolManager code identity and external storage read. The Solidity entry point independently pins the official public core and expected runtime. The fork pins and runtime settings are in [the network evidence](NETWORK-CHECKS.md). The canonical contracts and chain IDs were checked against the [Uniswap v4 deployments](https://developers.uniswap.org/docs/protocols/v4/deployments) and [Unichain network information](https://developers.uniswap.org/docs/unichain/technical-information/network-information).

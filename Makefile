@@ -161,3 +161,23 @@ foundry-rehearse: foundry-build ## Foundry | Run both complete mined lifecycle s
 foundry-fork: foundry-build ## Foundry | Run script-driven lifecycle on the selected pinned public core through owned IPC.
 	@test "$$NETWORK" = mainnet || test "$$NETWORK" = sepolia
 	$(PY) -u scripts/ops/forgeLifecycle.py "$$NETWORK"
+
+# Local-only Safe acceptance on a private Anvil IPC socket. Each signature is a separate file.
+SAFE_ACCEPT = $(PY) scripts/ops/safeAccept.py
+SAFE_INPUT = --ipc "$$IPC" --manifest "$$MANIFEST"
+export PACKAGE OWNER REVIEWED_DIGEST SIGNATURE SIGNATURE_A SIGNATURE_B
+.PHONY: safe-draft-local safe-prepare safe-inspect safe-sign safe-execute-local safe-verify safe-rehearse
+safe-draft-local: ## Safe | Mine an unfunded Safe-owned mock draft on owned IPC into a new MANIFEST.
+	$(SAFE_ACCEPT) draft $(SAFE_INPUT)
+safe-prepare: ## Safe | Read a verified draft and write the typed acceptance to a new PACKAGE.
+	$(SAFE_ACCEPT) prepare $(SAFE_INPUT) --package "$$PACKAGE"
+safe-inspect: ## Safe | Independently reconstruct the saved package and show all signed fields.
+	$(SAFE_ACCEPT) inspect $(SAFE_INPUT) --package "$$PACKAGE"
+safe-sign: ## Safe | Sign one inspected digest as OWNER into a new SIGNATURE (optional Foundry ACCOUNT).
+	$(SAFE_ACCEPT) sign $(SAFE_INPUT) --package "$$PACKAGE" --owner "$$OWNER" --reviewed-digest "$$REVIEWED_DIGEST" --account "$$ACCOUNT" --output "$$SIGNATURE"
+safe-execute-local: ## Safe | Send the exact acceptance using two detached signatures on owned local IPC.
+	$(SAFE_ACCEPT) execute $(SAFE_INPUT) --package "$$PACKAGE" --signature "$$SIGNATURE_A" "$$SIGNATURE_B"
+safe-verify: ## Safe | Reconcile the journal and mined receipt for PACKAGE without resubmission.
+	$(SAFE_ACCEPT) verify $(SAFE_INPUT) --package "$$PACKAGE"
+safe-rehearse: ## Safe | Exercise local Safe preparation, separate signing, submission, recovery and negatives.
+	$(PY) -u scripts/ops/checkSafeAccept.py
