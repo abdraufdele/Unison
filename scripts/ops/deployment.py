@@ -319,7 +319,8 @@ def deployAgreement(w, c, path, mode, account=None, localSafe=False):
     if localSafe:
         from safeDraft import createLocalSafe, createSafeVault, reviseSafeDraft
         from safeTransaction import localInstance
-        require(mode == "local" and c["network"] == "local" and not account, "Safe fixture requires owned local chain")
+        require(not account and (mode, c["network"]) in (("local", "local"), ("fork-rehearsal", "sepolia")),
+                "Safe fixture requires owned IPC")
         localInstance(w)
     forkOnly = mode == "fork-rehearsal" and isinstance(w.provider, IPCProvider)
     require(
@@ -425,7 +426,7 @@ def deployAgreement(w, c, path, mode, account=None, localSafe=False):
         }
 
     if localSafe:
-        m["safeLocal"] = createLocalSafe(w, submit, sender, manager)
+        m["safeLocal"] = createLocalSafe(w, submit, sender, manager, forkOnly)
         treasury = m["treasury"] = m["safeLocal"]["proxy"]
         saveJournal(path, m)
     if c["network"] == "local":

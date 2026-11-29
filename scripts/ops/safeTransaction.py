@@ -25,26 +25,46 @@ FIELDS = [("to", "address"), ("value", "uint256"), ("data", "bytes"), ("operatio
           ("gasToken", "address"), ("refundReceiver", "address"), ("nonce", "uint256")]
 
 
-# Restrict disposable signer access to a private socket, the local pinned client and an unforked instance.
+# Canonical chain-1301 entries at safe-global/safe-deployments commit 7dcfd957ff44e627d7355b398ecde82b73b10a3f.
+INFRASTRUCTURE = (("singleton", "SafeL2", "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762"),
+                  ("proxyFactory", "SafeProxyFactory", "0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67"),
+                  ("helper", "CreateCall", "0x9b35Af71d77eaf8d7e40252370304687390A1A52"))
+
+
+# Read the repository pin without inheriting an upstream transport into an operator command.
+def sepoliaPin():
+    return json.loads((ROOT / "config/sepolia.json").read_text())
+
+
+# Restrict disposable signer access to a private socket, the local pinned client and either the unforked demo or the exact supported OP fork.
 def localInstance(w):
     require(isinstance(w.provider, IPCProvider), "expected owned Anvil IPC")
     path = Path(signingEndpoint(w)).resolve(strict=True)
     require(stat.S_ISSOCK(path.stat().st_mode) and path.stat().st_uid == os.getuid()
             and path.parent.stat().st_uid == os.getuid() and path.parent.stat().st_mode & 0o077 == 0,
             "IPC must be in an owner-private directory")
-    checkNetwork(w, {"network": "local", "chainId": 31337})
     info = w.manager.request_blocking("anvil_metadata", [])
-    require(info.get("forkedNetwork") is None and info["instanceId"], "expected unforked local instance")
+    require(info["clientVersion"] == "anvil/v1.8.7" and info["instanceId"], "expected pinned owned Anvil")
+    fork = info.get("forkedNetwork")
+    if fork is None:
+        checkNetwork(w, {"network": "local", "chainId": 31337})
+    else:
+        pin = sepoliaPin()
+        require(w.manager.request_blocking("anvil_nodeInfo", [])["hardFork"] == "Karst", "wrong Sepolia fork EVM")
+        require(w.eth.chain_id == pin["chainId"] and fork["chainId"] == pin["chainId"]
+                and fork["forkBlockNumber"] == pin["block"] and fork["forkBlockHash"] == pin["blockHash"]
+                and w.eth.get_block(pin["block"]).hash == Web3.to_bytes(hexstr=pin["blockHash"]),
+                "wrong Sepolia fork anchor")
     return info["instanceId"]
 
 
 # Load only the four release artifacts validated by the pinned setup script.
-def releaseContract(w, name, address=None):
+def releaseContract(w, name, address=None, block="latest"):
     raw = (ROOT / ".local/safe-release" / (name + ".json")).read_bytes()
     require(hashlib.sha256(raw).hexdigest() == ARTIFACTS[name][1], "Safe release artifact mismatch")
     data = json.loads(raw)
     if address:
-        require(w.eth.get_code(address) == Web3.to_bytes(hexstr=data["deployedBytecode"]), name + " runtime mismatch")
+        require(w.eth.get_code(address, block) == Web3.to_bytes(hexstr=data["deployedBytecode"]), name + " runtime mismatch")
     return w.eth.contract(address=address, abi=data["abi"], bytecode=data["bytecode"])
 
 

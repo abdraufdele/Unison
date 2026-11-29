@@ -200,3 +200,8 @@ safe-execute-direct-local: ## Safe | Submit one inspected permissionless closeou
 	$(SAFE_ACCEPT) execute-direct $(SAFE_INPUT) --package "$$PACKAGE"
 safe-rehearse-closeout: ## Safe | Exercise all local closeout scenarios, or one named SCENARIO.
 	$(PY) -u scripts/ops/checkSafeAccept.py --closeout "$(SCENARIO)"
+
+.PHONY: safe-fork-sepolia
+export SCENARIO
+safe-fork-sepolia: ## Safe | Rehearse on the pinned owned Sepolia fork; optionally select one closeout SCENARIO.
+	$(PY) -u scripts/ops/checkSafeAccept.py --sepolia-fork "$$SCENARIO"

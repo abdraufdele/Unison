@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,9 +11,9 @@ from pathlib import Path
 
 from web3 import Web3
 from deployment import signingEndpoint, wire
-from environment import ROOT, contract, ownedChain, require
+from environment import ROOT, OperatorRpc, checkNetwork, contract, loadConfig, ownedChain, require
 from safeAccept import newRecord, readRecord, recoverReceipt, verifyReceipt
-from safeTransaction import executionCall, localSignature, safeContract, safeOutcome, transaction, verifiedDigest
+from safeTransaction import INFRASTRUCTURE, localInstance, releaseContract, executionCall, localSignature, safeContract, safeOutcome, transaction, verifiedDigest
 
 
 # Start a private process-owned IPC chain, exercise the CLI and retain the evidence after shutdown.
@@ -20,6 +21,9 @@ def main():
     directory = ROOT / ".local/ops"
     directory.mkdir(parents=True, exist_ok=True)
     args = sys.argv[1:]
+    if args[:1] == ["--sepolia-fork"]:
+        exerciseSepolia(directory, args[1] if len(args) > 1 else "")
+        return
     scenarios = [None]
     if args[:1] == ["--closeout"]:
         from checkSafeCloseout import SCENARIOS
@@ -32,8 +36,65 @@ def main():
             exercise(w, run, args == ["--funding-only"], scenario)
 
 
+# Verify upstream reads first, then checkpoint the common draft, funding and opening in one private fork.
+def exerciseSepolia(directory, selected):
+    supported = ("cutoff", "early", "expiry", "manager-failure", "refund-failure")
+    require(not selected or selected in supported, "unsupported fork scenario")
+    scenarios = [selected] if selected else supported
+    config = loadConfig("sepolia", None)
+    root = Path(tempfile.mkdtemp(prefix="safe-sepolia-", dir=directory))
+    print("Owned Sepolia fork receipt directory:", root)
+    upstream = Web3(OperatorRpc(config["rpc"], request_kwargs={"timeout": 15}, exception_retry_configuration=None))
+    checkNetwork(upstream, config)
+    identities = {}
+    for role, name, addr in INFRASTRUCTURE:
+        releaseContract(upstream, name, addr, config["block"])
+        identities[role] = {"address": addr, "codeHash": Web3.to_hex(Web3.keccak(upstream.eth.get_code(addr, config["block"])))}
+    require(Web3.to_hex(upstream.eth.get_block(config["block"]).hash) == config["blockHash"], "upstream header changed")
+    newRecord(root / "upstream.json", {**{k: config[k] for k in ("chainId", "block", "blockHash", "core", "coreHash")},
+                                      "safe": identities})
+    print("Upstream pin, core and Safe v1.4.1 verified", flush=True)
+    with ownedChain(config) as w:
+        instance = localInstance(w)
+        info = w.manager.request_blocking("anvil_nodeInfo", [])
+        require("karst" in str(info["hardFork"]).lower(), "unexpected fork runtime " + str(info["hardFork"]))
+        checkNetwork(w, config)
+        for _, name, addr in INFRASTRUCTURE:
+            releaseContract(w, name, addr, config["block"])
+        newRecord(root / "fork.json", {"instance": instance, "hardFork": info["hardFork"], "pin": config["blockHash"]})
+        common = root / "funding-stage"
+        common.mkdir()
+        exercise(w, common, False, "funding-stage")
+        manifest = common / "manifest.json"
+
+        # Restore the exact head after each alternative; other branches keep their own offchain journals.
+        def branch(scenario, startAt, restore):
+            run = root / scenario
+            run.mkdir()
+            shutil.copyfile(manifest, run / "manifest.json")
+            head = w.eth.get_block("latest").hash
+            snapshot = w.manager.request_blocking("evm_snapshot", []) if restore else None
+            newRecord(run / "branch-start.json", {"scenario": scenario, "state": startAt, "instance": instance,
+                                                  "anchor": Web3.to_hex(head), "snapshot": snapshot})
+            exercise(w, run, False, scenario, startAt)
+            terminal = Web3.to_hex(w.eth.get_block("latest").hash)
+            if restore:
+                require(w.manager.request_blocking("evm_revert", [snapshot]) and w.eth.get_block("latest").hash == head,
+                        "fork checkpoint restoration failed")
+            newRecord(run / "branch-end.json", {"terminal": terminal, "restored": restore,
+                                                "current": Web3.to_hex(w.eth.get_block("latest").hash)})
+
+        if "cutoff" in scenarios:
+            branch("cutoff", "funded", True)
+        active = [name for name in scenarios if name != "cutoff"]
+        if active:
+            branch("opening-stage", "funded", False)
+        for name in active:
+            branch(name, "active", name != active[-1])
+
+
 # Reopen files on every CLI invocation so signer, executor and receipt verifier share only wire data.
-def exercise(w, run, fundingOnly, scenario=None):
+def exercise(w, run, fundingOnly, scenario=None, startAt="draft"):
     manifest = run / "manifest.json"
     checks, controls = [], []
     base = [sys.executable, "-B", str(ROOT / "scripts/ops/safeAccept.py")]
@@ -61,8 +122,9 @@ def exercise(w, run, fundingOnly, scenario=None):
         return proc.stdout
 
     # Advance this owned chain one second per block. Signature-process startup time varies by host.
-    w.manager.request_blocking("anvil_setBlockTimestampInterval", [1])
-    make("safe-draft-local")
+    if startAt == "draft":
+        w.manager.request_blocking("anvil_setBlockTimestampInterval", [1])
+        make("safe-draft-local")
     m = readRecord(manifest, 2_000_000)
     safe = safeContract(w, m["safeLocal"])
     vault = contract(w, "AgreementVault", m["addresses"]["vault"])
@@ -101,7 +163,7 @@ def exercise(w, run, fundingOnly, scenario=None):
 
     if scenario:
         from checkSafeCloseout import exerciseCloseout
-        proofs = exerciseCloseout(w, m, run, command, make, controlCall, scenario)
+        proofs = exerciseCloseout(w, m, run, command, make, controlCall, scenario, startAt)
         newRecord(run / "closeout-summary.json", {"scenario": scenario, "checks": checks, "receipts": proofs})
         print(scenario, "verified CLI results:", len(checks), "expected rejections:", sum(c["exit"] for c in checks))
         return

@@ -12,9 +12,9 @@ from pathlib import Path
 from web3 import IPCProvider, Web3
 from web3.exceptions import TransactionNotFound, Web3Exception
 from deployment import checkSigner, deployAgreement, sendOperation, saveJournal, validateDeploymentBindings, verifyConstruction, wire
-from environment import contract, endpointId, require
+from environment import checkNetwork, contract, endpointId, require
 from safeTransaction import (events, executionCall, localInstance, localSignature, recoverOwner,
-                             safeContract, safeOutcome, transaction, verifiedDigest)
+                             safeContract, safeOutcome, sepoliaPin, transaction, verifiedDigest)
 
 from lifecycle import prepareAction
 from safeCloseout import CLOSEOUT, DIRECT, SCHEMA as CLOSE_SCHEMA, closeAction, closeCall, comparableClose, verifyClose
@@ -354,13 +354,22 @@ def main():
     w = Web3(IPCProvider(str(ipc), timeout=45))
     instance = localInstance(w)
     config = {"network": "local", "chainId": 31337, "rpc": str(ipc), "fixtureAssets": True}
+    mode = "local"
+    if w.eth.chain_id == 1301:
+        config = dict(sepoliaPin(), rpc=str(ipc))
+        mode = "fork-rehearsal"
+        require(not opts.account, "fork rehearsal uses disposable owners only")
     if opts.command == "draft":
-        result = deployAgreement(w, config, opts.manifest, "local", localSafe=True)
+        if mode == "fork-rehearsal":
+            checkNetwork(w, config)
+        result = deployAgreement(w, config, opts.manifest, mode, localSafe=True)
         print("Mined local Safe draft", result["runId"], result["addresses"]["vault"])
         return
     m = readRecord(opts.manifest, 2_000_000)
-    require(m["status"] == "complete" and m["mode"] == "local" and m["safeLocal"]["instance"] == instance
+    require(m["status"] == "complete" and m["mode"] == mode and m["safeLocal"]["instance"] == instance
             and m["endpointId"] == endpointId(config), "wrong endpoint or deployment identity")
+    if mode == "fork-rehearsal":
+        require(m["forkPin"] == {k: config[k] for k in ("block", "blockHash", "coreHash")}, "wrong manifest fork pin")
     validateDeploymentBindings(w, config, m)
     verifyConstruction(w, m, localSafe=True)
     if opts.command == "preview":

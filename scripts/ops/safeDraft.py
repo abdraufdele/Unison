@@ -3,7 +3,7 @@
 from web3 import Web3
 from deployment import wire
 from environment import artifact, contract, require
-from safeTransaction import (ZERO, events, executionCall, localInstance, localSignature,
+from safeTransaction import (INFRASTRUCTURE, ZERO, events, executionCall, localInstance, localSignature,
                              releaseContract, safeContract, safeOutcome, transaction, verifiedDigest)
 
 
@@ -12,12 +12,16 @@ def initializer(singleton, owners):
     return singleton.functions.setup(owners, 2, ZERO, b"", ZERO, ZERO, 0, ZERO)._encode_transaction_data()
 
 
-# Install the release contracts and resolve the proxy from the factory's actual mined event.
-def createLocalSafe(w, submit, executor, manager):
+# Resolve the release contracts for this chain and identify the newly initialized proxy from its factory event.
+def createLocalSafe(w, submit, executor, manager, fork=False):
     profile = {"executor": executor, "owners": w.eth.accounts[2:5], "instance": localInstance(w)}
     require(len(set([executor, manager, *profile["owners"]])) == 5, "overlapping roles")
-    for role, name in (("singleton", "SafeL2"), ("proxyFactory", "SafeProxyFactory"), ("helper", "CreateCall")):
-        profile[role] = submit("create " + name, releaseContract(w, name).constructor()).contractAddress
+    for role, name, canonical in INFRASTRUCTURE:
+        if fork:
+            releaseContract(w, name, canonical)
+            profile[role] = canonical
+        else:
+            profile[role] = submit("create " + name, releaseContract(w, name).constructor()).contractAddress
     singleton = releaseContract(w, "SafeL2", profile["singleton"])
     factory = releaseContract(w, "SafeProxyFactory", profile["proxyFactory"])
     fn = factory.functions.createProxyWithNonce(singleton.address, initializer(singleton, profile["owners"]), 1)
@@ -55,7 +59,8 @@ def reviseSafeDraft(w, profile, submit, revision):
 # Reconcile setup, nested creation and final binding against exact mined transaction inputs and nonce domains.
 def verifySafeCreation(w, m):
     p, a = m["safeLocal"], m["addresses"]
-    require(m["status"] in ("building", "complete") and m["mode"] == m["network"] == "local"
+    fork = m["mode"] == "fork-rehearsal" and m["network"] == "sepolia"
+    require(m["status"] in ("building", "complete") and (fork or m["mode"] == m["network"] == "local")
             and m["treasury"] == p["proxy"] and p["instance"] == localInstance(w), "wrong Safe deployment instance")
     safe = safeContract(w, p)
     factory = releaseContract(w, "SafeProxyFactory", p["proxyFactory"])
@@ -71,8 +76,9 @@ def verifySafeCreation(w, m):
         require(wire(r) == record and r.status == 1 and w.eth.get_block(r.blockNumber).hash == r.blockHash
                 and r["from"] == p["executor"] and label not in receipts, "unconfirmed fixture receipt")
         receipts[label] = r
-    expectedSteps = ("create SafeL2", "create SafeProxyFactory", "create CreateCall", "initialize Safe", "create core",
-                     "create first", "create second", "create adapter", "create factory", "create vault", "create escrow",
+    infrastructure = ("initialize Safe",) if fork else ("create SafeL2", "create SafeProxyFactory", "create CreateCall",
+                                                       "initialize Safe", "create core")
+    expectedSteps = (*infrastructure, "create first", "create second", "create adapter", "create factory", "create vault", "create escrow",
                      "install hook", "bind actual custody", "initialize mock pair", "mint fixture token0", "mint fixture token1")
     require(tuple(receipts) == expectedSteps and m["anchor"]["number"] == receipts[expectedSteps[-1]].blockNumber,
             "incomplete or unordered Safe draft journal")
@@ -86,7 +92,11 @@ def verifySafeCreation(w, m):
         require(tx.to == fn.address and tx.value == 0 and Web3.to_hex(tx.input) == fn._encode_transaction_data(),
                 "fixture transaction mismatch")
     singleton = releaseContract(w, "SafeL2", p["singleton"])
-    for role, name in (("singleton", "SafeL2"), ("proxyFactory", "SafeProxyFactory"), ("helper", "CreateCall")):
+    for role, name, canonical in INFRASTRUCTURE:
+        if fork:
+            require(p[role] == canonical, "wrong official Safe address")
+            releaseContract(w, name, canonical, m["forkPin"]["block"])
+            continue
         r = receipts["create " + name]
         require(r.contractAddress == p[role] and w.eth.get_transaction(r.transactionHash).input ==
                 releaseContract(w, name).bytecode, "wrong Safe infrastructure CREATE")

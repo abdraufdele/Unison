@@ -2,20 +2,25 @@
 
 import copy
 import json
+import os
+import subprocess
 
 from web3 import Web3
 from web3.exceptions import ContractLogicError
 
 from checkSafeFunding import mineTogether
+from deployment import signingEndpoint, wire as receiptWire
 from environment import contract, require
+from forgeSuite import forgeTransactions, runForge
 from safeAccept import newRecord, readRecord
+from safeTransaction import localInstance, sepoliaPin
 from lifecycle import prepareAction, wire
 
 SCENARIOS = ("draft", "cutoff", "early", "expiry", "manager-failure", "refund-failure")
 
 
 # Drive the Make targets as distinct actors and compare against the known continuous parity service interval.
-def exerciseCloseout(w, m, run, command, make, controlCall, scenario):
+def exerciseCloseout(w, m, run, command, make, controlCall, scenario, startAt="draft"):
     a = m["addresses"]
     sender, manager, safe = m["safeLocal"]["executor"], m["manager"], m["treasury"]
     owners = m["safeLocal"]["owners"]
@@ -161,10 +166,14 @@ def exerciseCloseout(w, m, run, command, make, controlCall, scenario):
                                   "outerHash": Web3.to_hex(actual.transactionHash), "sibling": Web3.to_hex(other.transactionHash)}
         return proofs
 
-    submit("accept", prepare("accept", "accept"))
-    make("safe-manager-accept-local", TERMS=terms)
-    for kind in ("approveA", "approveB", "fund"):
-        submit(kind, prepare(kind, kind))
+    require(v.state().call() == {"draft": 0, "funded": 2, "active": 4}[startAt], "wrong rehearsal checkpoint")
+    if startAt == "draft":
+        submit("accept", prepare("accept", "accept"))
+        make("safe-manager-accept-local", TERMS=terms)
+        for kind in ("approveA", "approveB", "fund"):
+            submit(kind, prepare(kind, kind))
+    if scenario == "funding-stage":
+        return proofs
     if scenario == "cutoff":
         stale = prepare("before-cutoff", "cancel")
         atTime(v.activationCutoff().call())
@@ -178,29 +187,78 @@ def exerciseCloseout(w, m, run, command, make, controlCall, scenario):
         rights(0, 0, budget, True)
         return proofs
 
-    make("safe-refresh-local", TERMS=terms)
-    submit("activate", prepare("activate", "activate"))
+    if startAt != "active":
+        make("safe-refresh-local", TERMS=terms)
+        if m["mode"] == "fork-rehearsal":
+            preview = json.loads(make("safe-preview"))
+            require(preview["preflight"]["seed"]["amount0"] == preview["preflight"]["seed"]["amount1"] == "598173777",
+                    "wrong pinned opening preview")
+            newRecord(run / "opening-preview.json", preview)
+        submit("activate", prepare("activate", "activate"))
+    if scenario == "opening-stage":
+        return proofs
     start = v.start().call()
     require(start and v.scheduledEnd().call() == start + 300, "wrong period")
     paid = 0
-    if scenario == "expiry":
-        # One small independent B order remains inside the band. Read fee growth and price before exit.
+
+    # Send the manager's reviewed one-unit add through the existing typed Foundry script on the owned fork.
+    def forkManagerAdd(adjustment, actor, order):
+        require(localInstance(w) == m["safeLocal"]["instance"], "wrong manager rehearsal endpoint")
+        bounds = {key: order[key] for key in ("tickLower", "tickUpper", "maxInput0", "maxInput1", "minOutput0", "minOutput1")}
+        now = w.eth.get_block("latest").timestamp
+        boundsFile = run / "manager-bounds.json"
+        newRecord(boundsFile, dict(bounds, validFrom=now))
+        env = dict(os.environ, ACTOR=actor, TERMS=terms, POSITION=Web3.to_hex(v.positionId().call()),
+                   EXPECTED_STATE="4", DEADLINE=str(now + order["ttl"]), BOUNDS_CONFIG=str(boundsFile),
+                   RUN_ID=m["runId"], MANIFEST=str(run / "manifest.json"), CONFIRM_CHAIN=str(m["chainId"]))
+        directory = run / "manager-script"
+        runForge(w, sepoliaPin(), "script/interact/ManagePosition.s.sol", "add(int24,int24,uint128)",
+                 [order["lower"], order["upper"], order["liquidity"]], actor, env, True, directory)
+        row, = forgeTransactions(w, directory, actor, True)
+        receipt = w.eth.get_transaction_receipt(row["receipt"]["transactionHash"])
+        require(receipt.to == a["vault"] and Web3.to_hex(w.eth.get_transaction(receipt.transactionHash).input)
+                == adjustment._encode_transaction_data(), "manager script differs from reviewed add")
+        return receipt
+
+    # Mine one external in-band order and independently quote the position principal and earned LP fees.
+    def tradeAndPrice(expectedLiquidity):
         trader = w.eth.accounts[7]
         routerReceipt = w.eth.wait_for_transaction_receipt(
             contract(w, "ComparisonRouter").constructor(a["core"]).transact({"from": trader}))
         router = contract(w, "ComparisonRouter", routerReceipt.contractAddress).functions
         key = (a["token0"], a["token1"], 3000, 60, a["hook"])
-        for fn in (tokens[1].mint(trader, 1_000_000), tokens[1].approve(routerReceipt.contractAddress, 1_000_000),
-                   router.order(key, False, 1_000_000, 60)):
+        for fn in (tokens[1].mint(trader, 1_000_000), tokens[1].approve(routerReceipt.contractAddress, 1_000_000)):
             receipt = w.eth.wait_for_transaction_receipt(fn.transact({"from": trader}))
-            require(receipt.status == 1, "fixture trade failed")
+            require(receipt.status == 1, "fixture trader funding failed")
+        order = router.order(key, False, 1_000_000, 60)
+        if m["mode"] == "fork-rehearsal" and scenario == "early":
+            require(localInstance(w) == m["safeLocal"]["instance"], "wrong trader rehearsal endpoint")
+            nonce = w.eth.get_transaction_count(trader, "pending")
+            newRecord(run / "trader-intent.json", {"runId": m["runId"], "sender": trader, "nonce": nonce,
+                "to": routerReceipt.contractAddress, "data": order._encode_transaction_data(),
+                "parent": Web3.to_hex(w.eth.get_block("latest").hash)})
+            txHash = subprocess.check_output(["cast", "send", "--async", "--unlocked", "--from", trader,
+                "--nonce", str(nonce), "--rpc-url", signingEndpoint(w), "--chain", str(m["chainId"]), routerReceipt.contractAddress,
+                "order((address,address,uint24,int24,address),bool,uint256,int24)",
+                "(" + ",".join(map(str, key)) + ")", "false", "1000000", "60"], text=True).strip()
+            newRecord(run / "trader-submission.json", {"outerHash": txHash})
+        else:
+            txHash = order.transact({"from": trader})
+        receipt = w.eth.wait_for_transaction_receipt(txHash)
+        require(receipt.status == 1 and receipt["from"] == trader and receipt.to == routerReceipt.contractAddress
+                and Web3.to_hex(w.eth.get_transaction(txHash).input) == order._encode_transaction_data(),
+                "wrong mined fixture trade")
+        newRecord(run / "trade-receipt.json", receiptWire(receipt))
         proofs["feeTrade"] = {"block": receipt.blockNumber, "outerHash": Web3.to_hex(receipt.transactionHash)}
         sqrt, tick, _, liquidity, feeA, feeB, *_ = router.position(key, a["vault"], -120, 120, v.positionSalt().call()).call()
-        require(-120 <= tick < 120 and liquidity == 100_000_000_000 and feeA == 0 and feeB > 0
+        require(-120 <= tick < 120 and liquidity == expectedLiquidity and feeA == 0 and feeB > 0
                 and hook.qualification().call()[0], "in-band LP fee setup failed")
         lo, hi = [router.price(edge).call() for edge in (-120, 120)]
-        expectedLegs = [liquidity * (hi - sqrt) * (1 << 96) // (hi * sqrt),
-                        liquidity * (sqrt - lo) // (1 << 96), feeA, feeB]
+        return [liquidity * (hi - sqrt) * (1 << 96) // (hi * sqrt),
+                liquidity * (sqrt - lo) // (1 << 96), feeA, feeB]
+
+    if scenario == "expiry":
+        expectedLegs = tradeAndPrice(100_000_000_000)
         atTime(start + 300)
         managerProbe(False)
         rights(300, 0, 0, True)
@@ -221,15 +279,20 @@ def exerciseCloseout(w, m, run, command, make, controlCall, scenario):
             # Execute a bounded manager add while both stop signatures already exist. The LP remains qualifying.
             order = {"lower": -120, "upper": 120, "tickLower": -120, "tickUpper": 120, "liquidity": 1,
                      "minOutput0": 0, "minOutput1": 0, "maxInput0": 1, "maxInput1": 1, "ttl": 10}
-            adjustment, actor = prepareAction(w, {"network": "local"}, m, "add", "manager", terms,
+            adjustment, actor = prepareAction(w, {"network": m["network"]}, m, "add", "manager", terms,
                                               Web3.to_hex(v.positionId().call()), order)
-            receipt = w.eth.wait_for_transaction_receipt(adjustment.transact({"from": actor}))
+            if m["mode"] == "fork-rehearsal":
+                receipt = forkManagerAdd(adjustment, actor, order)
+            else:
+                receipt = w.eth.wait_for_transaction_receipt(adjustment.transact({"from": actor}))
             require(receipt.status == 1 and w.eth.get_block(receipt.blockNumber).timestamp == v.lastAdjustment().call() == start + 141
                     and v.positionLiquidity().call() == 100_000_000_001
                     and hook.qualification().call()[0], "signed stop prevented manager adjustment")
             proofs["managerAdd"] = {"block": receipt.blockNumber, "outerHash": Web3.to_hex(receipt.transactionHash),
                                     "timestamp": v.lastAdjustment().call(), "position": Web3.to_hex(v.positionId().call())}
             idle = [amount - 1 for amount in idle]
+            if m["mode"] == "fork-rehearsal":
+                expectedLegs = tradeAndPrice(100_000_000_001)
         atTime(start + 179)
         require(v.state().call() == 4 and v.recordedStop().call() == 0, "proposal stopped service")
         managerProbe(True)
