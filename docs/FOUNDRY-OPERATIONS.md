@@ -96,9 +96,50 @@ make safe-prepare
 make -s safe-inspect
 ```
 
-Collect the two signatures separately, execute and verify as above. Preview pins the block and current reference/band. Once funded it includes the vault's full preflight, actual core price/tick, seed and available custody. Preparing, signing and sending recheck eligibility. Changed observations require fresh inspection. The onchain activation commits the terms hash and uses its execution-time observation and core state. The 60-second maximum reference age and exclusive activation cutoff apply at execution. Service starts at the mined activation timestamp. A live, newly refreshed observation can enable another attempt before cutoff. An unactivated agreement can be cancelled by the treasury before cutoff or by anyone at/after cutoff. Funded principal is then recoverable by a separate treasury idle withdrawal and unearned escrow B by a separate refund to the treasury. Safe closeout operator commands are pending.
+Collect the two signatures separately, execute and verify as above. Preview pins the block and current reference/band. Once funded it includes the vault's full preflight, actual core price/tick, seed and available custody. Preparing, signing and sending recheck eligibility. Changed observations require fresh inspection. The onchain activation commits the terms hash and uses its execution-time observation and core state. The 60-second maximum reference age and exclusive activation cutoff apply at execution. Service starts at the mined activation timestamp. A live, newly refreshed observation can enable another attempt before cutoff. An unactivated agreement can be cancelled by the treasury before cutoff or by anyone at/after cutoff. Funded principal is then recoverable by a separate treasury idle withdrawal and unearned escrow B by a separate refund to the treasury. The [closeout commands](#local-safe-closeout-and-recovery) perform each recovery separately.
 
 **Concurrent receipts.** Verification matches the exact outer input, expected Safe outcome/hash and action-specific logs. Custody, allowances, nonces, core position and clock reads are pinned to the parent or receipt block. For other transactions in that block the verifier checks local call traces for overlap with the agreement, Safe, core, tokens and other bound accounts. Disjoint siblings allow attribution. Overlap or unavailable evidence leaves the effect inconclusive, even if the Safe emitted success. The local trace budget is 64 transactions per block and 1,024 trace entries per sibling. When the message reports Safe success with inconclusive effects, the Safe has executed the signed transaction. Preserve its journal and investigate the other transaction's effects. Only a reconciled outer revert qualifies for the retry command. [Funding and opening evidence](DEVELOPMENT-EVIDENCE.md#mined-local-safe-funding-and-activation)
+
+## Local Safe closeout and recovery
+
+Use the same owned IPC, manifest and verified deployment as for funding. Choose one action and a fresh package filename. Preparation and inspection read chain state. Each package identifies the chain, vault, revision and observation block. Review its exact target, calldata, sender or Safe nonce, fixed recipient, position, idle balances and escrow rights. All token amounts use base units. The claimable and refundable estimates use the block's projected qualifying seconds.
+
+| `ACTION` | Local submission | Contract effect |
+|---|---|---|
+| `terminate` | Two Safe owners and executor | While active, checkpoint at execution and stop manager authority. A proposal or two signatures alone leave the agreement active. |
+| `cancel` | Two Safe owners and executor | Cancel an unactivated draft, accepted or funded agreement before cutoff. Principal and compensation stay in their separate custodies. |
+| `cancelAfterCutoff` | Executor EOA | From the exact cutoff anyone can call the same vault `cancel()` on an unactivated agreement. |
+| `finalizeExpiry` | Executor EOA | Anyone can record the scheduled stop after effective expiry. Service and manager authority already ended at the scheduled boundary. |
+| `exitLiquidity` | Two Safe owners and executor | Remove the remaining identified position into the vault. The package estimates principal at the observed price. The receipt distinguishes actual principal and LP fees. |
+| `withdrawIdle` | Two Safe owners and executor | Transfer the vault's current idle A and B to the Safe after close or cancellation. This operation is separate from exit. |
+| `claim` | Manager EOA | Anyone can trigger the transfer of earned unpaid B to the fixed manager. The local command submits from the manager. |
+| `refund` | Executor EOA | Anyone can return final unearned B to the fixed Safe. Earned unpaid B stays in escrow. |
+
+For example, prepare and inspect an early termination.
+
+```sh
+export ACTION=terminate PACKAGE="$SAFE_RUN/terminate.json"
+make safe-prepare
+make -s safe-inspect
+```
+
+For each protected action, use the two individual `safe-sign` invocations described above, then `make safe-execute-local` and `make safe-verify`. For a permissionless action, prepare and inspect the EOA call, then submit it explicitly.
+
+```sh
+export ACTION=refund PACKAGE="$SAFE_RUN/refund.json"
+make safe-prepare
+make -s safe-inspect
+make safe-execute-direct-local
+make -s safe-verify
+```
+
+The `unison.safe-closeout.v1` package carries the exact zero-value contract call. Protected calls contain the signed Safe fields and checked digest. Permissionless packages identify the submitting local account and its EOA nonce in `directTransaction`. Anvil signs on explicit EOA submission. None of these selectors accepts a recipient, price bound, expected payout, terms hash or deadline. The contract fixes the recipients and uses execution-time balances and service. Inspection rechecks terms, caller, nonce and action-specific state. A changed position identity or liquidity requires a new review. Pool price and estimated proceeds can move while the owners sign. An independent manager claim can settle while the Safe owners consider principal recovery. The operator cannot revoke existing signatures. An exit can realize different asset quantities as the pool price changes.
+
+After a timeout, keep the package and submission journal and run `make safe-verify`. Both sender paths reconcile canonical inclusion, exact input, relevant events and parent/receipt-block state. Permissionless journals use the EOA address and nonce. On a mined EOA revert, verify the receipt, resolve the cause and prepare a fresh package at the current sender nonce. For a Safe outer revert use the documented `safe-retry-local` procedure. Safe inner failure consumes its nonce. When an execution succeeded but a sibling transaction prevents effect attribution, keep the journal and investigate the shared block. Resending would authorize another operation. The [local trace bounds](#local-safe-funding-and-activation) apply to both paths.
+
+Claim, refund, exit and withdrawal each have their own transaction. Payment failure can leave an earned reserve while principal exits and the unearned portion returns separately. Principal recovery still requires a Safe quorum, working custody tokens, PoolManager and chain. Anyone can finalize expiry, and neither that caller nor the manager can redirect principal.
+
+Run `make safe-rehearse-closeout` for the local scenarios, or set `SCENARIO` to `draft`, `cutoff`, `early`, `expiry`, `manager-failure` or `refund-failure` for one deployment. The owned rehearsal mines one-second blocks and advances explicitly to the consent, service and expiry boundaries. Allow the full 30-second adjustment cooldown after a mined manager action. In the ordinary-wallet rehearsal, a publication stamped with its parent block time is deliberately delayed 61 seconds to verify the reference-age rejection. The closeout rehearsal retains local receipts in the reported ignored directory. [Closeout execution evidence](DEVELOPMENT-EVIDENCE.md#mined-local-safe-closeout-and-recovery)
 
 ## Public configuration and signer selection
 

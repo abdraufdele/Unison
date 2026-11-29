@@ -17,6 +17,7 @@ from safeTransaction import (events, executionCall, localInstance, localSignatur
                              safeContract, safeOutcome, transaction, verifiedDigest)
 
 from lifecycle import prepareAction
+from safeCloseout import CLOSEOUT, DIRECT, SCHEMA as CLOSE_SCHEMA, closeAction, closeCall, comparableClose, verifyClose
 from safeFunding import ACTIONS, SCHEMA as FUNDING_SCHEMA, custodyAt, fundingAction, openingPreview, verifyFunding
 
 SCHEMA = "unison.safe-accept.v1"
@@ -72,22 +73,34 @@ def packageAt(w, m, block, kind="accept"):
     require(terms.treasury == safe.address and terms.manager == m["manager"] and terms.revision >= 2
             and terms.bindings.referenceAdapter == terms.bindings.referenceSource == a["adapter"], "unsupported parties or reference")
     if kind == "accept":
+        schema = SCHEMA
         require(read(v.state()) == 0 and read(v.treasuryAcceptedRevision()) == 0
                 and block.timestamp < terms.activationCutoff, "treasury acceptance unavailable")
         fn = v.accept(expected)
         description = (f"Record the Safe treasury's consent to AgreementVault revision {terms.revision} "
                        f"with terms hash {expected}. Transfer 0 ETH. Approve no tokens.")
         extra = {}
+    elif kind in CLOSEOUT:
+        schema = CLOSE_SCHEMA
+        fn, description, effects = closeAction(w, m, kind, block, terms)
+        extra = {"kind": kind, "effects": effects}
     else:
+        schema = FUNDING_SCHEMA
         fn, description, effects = fundingAction(w, m, kind, block, terms, expected)
         extra = {"kind": kind, "effects": effects}
-    tx = transaction(fn.address, fn._encode_transaction_data(), read(safe.functions.nonce()))
-    digest = verifiedDigest(w, safe, tx, block.number)
+    if kind in DIRECT:
+        sender = m["manager"] if kind == "claim" else p["executor"]
+        tx = {"from": sender, "to": fn.address, "data": fn._encode_transaction_data(), "value": "0",
+              "nonce": str(w.eth.get_transaction_count(sender, block.number))}
+        identity = {"directTransaction": tx}
+    else:
+        tx = transaction(fn.address, fn._encode_transaction_data(), read(safe.functions.nonce()))
+        identity = {"transaction": tx, "safeTxHash": verifiedDigest(w, safe, tx, block.number)}
     require(w.eth.get_block(block.number).hash == block.hash, "observation block replaced")
-    return {"schema": SCHEMA if kind == "accept" else FUNDING_SCHEMA, "chainId": str(w.eth.chain_id), "runId": m["runId"], "safe": safe.address,
+    return {"schema": schema, "chainId": str(w.eth.chain_id), "runId": m["runId"], "safe": safe.address,
             "vault": a["vault"], "manager": m["manager"], "owners": owners, "threshold": str(threshold),
             "deploymentBlockHash": "0x" + m["anchor"]["hash"], "revision": str(terms.revision),
-            "termsHash": expected, "transaction": tx, "safeTxHash": digest,
+            "termsHash": expected, **identity,
             "observation": {"number": str(block.number), "hash": Web3.to_hex(block.hash)},
             "action": description, **extra}
 
@@ -104,8 +117,14 @@ def inspectPackage(w, m, package, live=True):
     if live:
         current = packageAt(w, m, w.eth.get_block("latest"), kind)
         require(current["termsHash"] == rebuilt["termsHash"], "terms changed")
-        require(current["transaction"]["nonce"] == rebuilt["transaction"]["nonce"], "Safe nonce consumed")
-        require(dict(current, observation=rebuilt["observation"]) == rebuilt, "agreement or wallet changed")
+        key = "directTransaction" if kind in DIRECT else "transaction"
+        require(current[key]["nonce"] == rebuilt[key]["nonce"], "sender nonce consumed" if kind in DIRECT else "Safe nonce consumed")
+        if kind in CLOSEOUT:
+            current = comparableClose(current)
+            expected = comparableClose(rebuilt)
+        else:
+            expected = rebuilt
+        require(dict(current, observation=rebuilt["observation"]) == expected, "agreement or wallet changed")
     return rebuilt
 
 
@@ -203,7 +222,10 @@ def verifyReceipt(w, m, package, receipt):
     consent = [vault.functions.treasuryAcceptedRevision().call(block_identifier=b) for b in (n - 1, n)]
     before, after = [custodyAt(w, m, height) for height in (n - 1, n)]
     effects = {}
-    if outcome != "success":
+    if package.get("kind") in CLOSEOUT:
+        require(not party and consent[0] == consent[1], "unexpected consent change")
+        effects = verifyClose(w, m, package, receipt, before, after, outcome == "success")
+    elif outcome != "success":
         require(not party and consent[0] == consent[1] and before == after, "failed action changed state")
     elif package.get("kind"):
         require(not party and consent[0] == consent[1], "unexpected consent change")
@@ -222,16 +244,46 @@ def verifyReceipt(w, m, package, receipt):
             "block": n, "blockHash": Web3.to_hex(block.hash), "treasuryAcceptedRevision": str(consent[1]), **effects}
 
 
+# Verify a permissionless transaction by its actual signed EOA envelope and the fixed-recipient product effects.
+def verifyDirect(w, m, package, receipt):
+    tx = w.eth.get_transaction(receipt.transactionHash)
+    reviewed = package["directTransaction"]
+    n = receipt.blockNumber
+    block = w.eth.get_block(n)
+    require(tx["from"] == reviewed["from"] and tx.to == reviewed["to"] and tx.value == 0
+            and tx.nonce == int(reviewed["nonce"]) and Web3.to_hex(tx.input) == reviewed["data"],
+            "mined direct call differs from reviewed payload")
+    outcome = "success" if receipt.status == 1 else "outer-revert"
+    try:
+        checkSiblings(w, m, block, receipt)
+    except ValueError as error:
+        raise ValueError(f"Direct receipt outcome {outcome}; effect verification: {error}") from error
+    before, after = [custodyAt(w, m, height) for height in (n - 1, n)]
+    effects = verifyClose(w, m, package, receipt, before, after, receipt.status == 1)
+    require(w.eth.get_block(n).hash == block.hash, "receipt block replaced")
+    return dict(outcome=outcome, outerHash=Web3.to_hex(tx.hash), block=n, blockHash=Web3.to_hex(block.hash),
+                sender=tx["from"], senderNonce=str(tx.nonce), **effects)
+
+
 # Journal the intended sender nonce before sending, and keep the full receipt even if reconciliation fails.
 def executeAction(w, m, package, records, journal, retryOuter=False):
-    fn = signedAction(w, m, package, records)
-    sender = m["safeLocal"]["executor"]
-    require(sender in w.eth.accounts and fn.call({"from": sender}) is True, "Safe preflight failed")
+    direct = package.get("directTransaction")
+    if direct:
+        require(not records and not retryOuter, "direct call uses its own reviewed sender nonce")
+        sender = direct["from"]
+        fn = closeCall(w, m, package["kind"])
+        require(sender in w.eth.accounts and w.eth.get_transaction_count(sender, "pending") == int(direct["nonce"]),
+                "pending or consumed sender nonce")
+        fn.call({"from": sender})
+    else:
+        fn = signedAction(w, m, package, records)
+        sender = m["safeLocal"]["executor"]
+        require(sender in w.eth.accounts and fn.call({"from": sender}) is True, "Safe preflight failed")
     gas = fn.estimate_gas({"from": sender})
     gasLimit = min(w.eth.get_block("latest").gasLimit, gas + gas // 5)
-    nonce = w.eth.get_transaction_count(sender, "pending")
+    nonce = int(direct["nonce"]) if direct else w.eth.get_transaction_count(sender, "pending")
     intent = {"executor": sender, "executorNonce": nonce, "afterBlock": w.eth.block_number,
-              "safeTxHash": package["safeTxHash"], "dataHash": Web3.to_hex(Web3.keccak(hexstr=fn._encode_transaction_data()))}
+              **({"direct": direct} if direct else {"safeTxHash": package["safeTxHash"]}), "dataHash": Web3.to_hex(Web3.keccak(hexstr=fn._encode_transaction_data()))}
     if retryOuter:
         prior = recoverReceipt(w, m, package, journal)
         proof = verifyReceipt(w, m, package, prior)
@@ -252,14 +304,19 @@ def executeAction(w, m, package, records, journal, retryOuter=False):
     receipt = w.eth.wait_for_transaction_receipt(txHash, timeout=45)
     intent["receipt"] = wire(receipt)
     saveJournal(journal, intent)
-    return verifyReceipt(w, m, package, receipt)
+    return verifyDirect(w, m, package, receipt) if direct else verifyReceipt(w, m, package, receipt)
 
 
 # Resolve an interrupted submission by recorded hash or sender/nonce; this path performs reads only.
 def recoverReceipt(w, m, package, journal):
     intent = readRecord(journal, 32768)
-    require(intent["safeTxHash"] == package["safeTxHash"] and intent["executor"] == m["safeLocal"]["executor"],
-            "wrong submission journal")
+    direct = package.get("directTransaction")
+    if direct:
+        require(intent.get("direct") == direct and intent["executor"] == direct["from"]
+                and intent["executorNonce"] == int(direct["nonce"]), "wrong direct submission journal")
+    else:
+        require(intent["safeTxHash"] == package["safeTxHash"] and intent["executor"] == m["safeLocal"]["executor"],
+                "wrong submission journal")
     txHash = intent.get("outerHash")
     if not txHash:
         start, end = intent["afterBlock"], w.eth.block_number
@@ -278,18 +335,18 @@ def recoverReceipt(w, m, package, journal):
     return receipt
 
 
-# Dispatch only the local fixture and typed accept workflow; all paths are supplied by the operator.
+# Dispatch the owned local fixture, block-pinned reads and typed transaction workflows.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("draft", "prepare", "inspect", "sign", "execute", "verify", "preview",
-                                           "manager-accept", "refresh-local"))
+                                           "manager-accept", "refresh-local", "execute-direct"))
     for field in ("manifest", "package", "output", "ipc"):
         parser.add_argument("--" + field, type=Path, required=field in ("manifest", "ipc"))
     parser.add_argument("--signature", type=Path, nargs="*", default=[])
     parser.add_argument("--owner")
     parser.add_argument("--reviewed-digest")
     parser.add_argument("--account")
-    parser.add_argument("--action", choices=("accept", *ACTIONS), default="accept")
+    parser.add_argument("--action", choices=("accept", *ACTIONS, *CLOSEOUT), default="accept")
     parser.add_argument("--terms")
     parser.add_argument("--retry-outer", action="store_true")
     opts = parser.parse_args()
@@ -335,24 +392,29 @@ def main():
         newRecord(opts.package, result)
     else:
         result = inspectPackage(w, m, readRecord(opts.package, 8192), live=opts.command != "verify")
+        direct = result.get("directTransaction")
         if opts.command == "sign":
+            require(not direct, "permissionless call uses direct EOA submission")
             output = signPackage(w, m, result, opts.owner, opts.reviewed_digest, opts.account)
             newRecord(opts.output, output)
             print("Saved verified signature for", output["owner"])
             return
-        if opts.command in ("execute", "verify"):
-            journal = opts.manifest.parent / ("safe-" + result["safeTxHash"] + ".submission.json")
-            if opts.command == "execute":
-                require(len(opts.signature) == 2, "two signatures required")
+        if opts.command in ("execute", "execute-direct", "verify"):
+            identity = ("direct-" + direct["from"] + "-" + direct["nonce"]) if direct else "safe-" + result["safeTxHash"]
+            journal = opts.manifest.parent / (identity + ".submission.json")
+            if opts.command != "verify":
+                require((opts.command == "execute-direct") == bool(direct), "wrong submission path for action")
+                require(len(opts.signature) == (0 if direct else 2), "two signatures required" if not direct else "unexpected signatures")
                 with opts.manifest.open() as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     result = inspectPackage(w, m, result)
                     result = executeAction(w, m, result, [readRecord(p, 1024) for p in opts.signature],
                                            journal, opts.retry_outer)
             else:
-                result = verifyReceipt(w, m, result, recoverReceipt(w, m, result, journal))
+                receipt = recoverReceipt(w, m, result, journal)
+                result = verifyDirect(w, m, result, receipt) if direct else verifyReceipt(w, m, result, receipt)
             print(json.dumps(result, indent=2))
-            require(result["outcome"] == "success", "Safe action was not executed")
+            require(result["outcome"] == "success", "direct action reverted" if direct else "Safe action was not executed")
             return
     print(json.dumps(result, indent=2))
 

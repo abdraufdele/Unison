@@ -14,6 +14,35 @@ from safeFunding import custodyAt
 from safeTransaction import safeContract, safeOutcome
 
 
+# Challenge the same receipt verifier with disjoint and overlapping siblings mined in genuine shared blocks.
+def mineTogether(w, journal, siblingTx, operation, pendingCheck=None):
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        w.manager.request_blocking("evm_setAutomine", [False])
+        try:
+            sibling = w.eth.send_transaction(siblingTx)
+            job = pool.submit(operation)
+            deadline = time.monotonic() + 45
+            while time.monotonic() < deadline and not job.done():
+                try:
+                    if journal.is_file() and readRecord(journal, 32768).get("outerHash"):
+                        break
+                except (FileNotFoundError, json.JSONDecodeError):
+                    pass
+                time.sleep(0.1)
+            require(journal.is_file() and readRecord(journal, 32768).get("outerHash"), "missing pending submission")
+            if pendingCheck is not None:
+                pendingCheck()
+            w.manager.request_blocking("evm_mine", [])
+        finally:
+            w.manager.request_blocking("evm_setAutomine", [True])
+        job.result()
+    other = w.eth.get_transaction_receipt(sibling)
+    actual = w.eth.get_transaction_receipt(readRecord(journal, 32768)["outerHash"])
+    require(actual.blockHash == other.blockHash and len(w.eth.get_block(actual.blockNumber).transactions) == 2,
+            "transactions did not share a block")
+    return other, actual
+
+
 # Exercise the funding actions on the same verified draft and use only owned-chain fixture controls.
 def exerciseFunding(w, m, run, command, make, controlCall):
     safe = safeContract(w, m["safeLocal"])
@@ -98,44 +127,15 @@ def exerciseFunding(w, m, run, command, make, controlCall):
         newRecord(other, altered)
         reject("changed-" + field, "execute", "package differs", "--package", other, "--signature", *sigs)
 
-    # Challenge the same receipt verifier with disjoint and overlapping siblings mined in genuine shared blocks.
-    def mineTogether(package, siblingTx, operation, pendingPackage=None):
-        journal = run / ("safe-" + package["safeTxHash"] + ".submission.json")
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            w.manager.request_blocking("evm_setAutomine", [False])
-            try:
-                sibling = w.eth.send_transaction(siblingTx)
-                job = pool.submit(operation)
-                deadline = time.monotonic() + 45
-                while time.monotonic() < deadline and not job.done():
-                    try:
-                        if journal.is_file() and readRecord(journal, 32768).get("outerHash"):
-                            break
-                    except (FileNotFoundError, json.JSONDecodeError):
-                        pass
-                    time.sleep(0.1)
-                require(journal.is_file() and readRecord(journal, 32768).get("outerHash"), "missing pending submission")
-                if pendingPackage is not None:
-                    reject("pending-receipt", "verify", "submission unresolved", "--package", pendingPackage)
-                w.manager.request_blocking("evm_mine", [])
-            finally:
-                w.manager.request_blocking("evm_setAutomine", [True])
-            job.result()
-        other = w.eth.get_transaction_receipt(sibling)
-        actual = w.eth.get_transaction_receipt(readRecord(journal, 32768)["outerHash"])
-        require(actual.blockHash == other.blockHash and len(w.eth.get_block(actual.blockNumber).transactions) == 2,
-                "transactions did not share a block")
-        return other, actual
-
-    unrelated, _ = mineTogether(approval, {"from": w.eth.accounts[7], "to": w.eth.accounts[8], "value": 1},
-                                lambda: execute("approveA", path, sigs), pendingPackage=path)
+    unrelated, _ = mineTogether(w, run / ("safe-" + approval["safeTxHash"] + ".submission.json"), {"from": w.eth.accounts[7], "to": w.eth.accounts[8], "value": 1},
+                                lambda: execute("approveA", path, sigs), pendingCheck=lambda: reject("pending-receipt", "verify", "submission unresolved", "--package", path))
     rejectPrepare("already-approved", "approveA", "already in effect")
     rejectPrepare("only-a-approved", "fund", "exact vault allowances")
     controlCall("residual-b", tokens[1].address, tokens[1].functions.approve(a["vault"], 1)._encode_transaction_data())
     path, revoke = prepare("revoke-b", "revokeB")
     sigs = [sign(path, i) for i in (0, 2)]
     gift = tokens[0].functions.mint(m["manager"], 1)._encode_transaction_data()
-    giftReceipt, revokeReceipt = mineTogether(revoke, {"from": w.eth.accounts[7], "to": tokens[0].address, "data": gift},
+    giftReceipt, revokeReceipt = mineTogether(w, run / ("safe-" + revoke["safeTxHash"] + ".submission.json"), {"from": w.eth.accounts[7], "to": tokens[0].address, "data": gift},
         lambda: command("overlapping-balance-change", "execute", "--package", path, "--signature", *sigs,
                         error="inconclusive: sibling touches agreement accounts"))
     reject("ambiguous-on-reload", "verify", "inconclusive: sibling touches agreement accounts", "--package", path)

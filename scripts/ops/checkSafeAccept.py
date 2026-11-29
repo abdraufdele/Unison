@@ -19,14 +19,21 @@ from safeTransaction import executionCall, localSignature, safeContract, safeOut
 def main():
     directory = ROOT / ".local/ops"
     directory.mkdir(parents=True, exist_ok=True)
-    run = Path(tempfile.mkdtemp(prefix="safe-accept-", dir=directory))
-    print("Owned local receipt directory:", run)
-    with ownedChain({"network": "local", "chainId": 31337}) as w:
-        exercise(w, run, sys.argv[1:] == ["--funding-only"])
+    args = sys.argv[1:]
+    scenarios = [None]
+    if args[:1] == ["--closeout"]:
+        from checkSafeCloseout import SCENARIOS
+        scenarios = [args[1]] if len(args) > 1 and args[1] else SCENARIOS
+        require(all(s in SCENARIOS for s in scenarios), "unknown closeout scenario")
+    for scenario in scenarios:
+        run = Path(tempfile.mkdtemp(prefix="safe-" + (scenario or "accept") + "-", dir=directory))
+        print("Owned local receipt directory:", run)
+        with ownedChain({"network": "local", "chainId": 31337}) as w:
+            exercise(w, run, args == ["--funding-only"], scenario)
 
 
 # Reopen files on every CLI invocation so signer, executor and receipt verifier share only wire data.
-def exercise(w, run, fundingOnly):
+def exercise(w, run, fundingOnly, scenario=None):
     manifest = run / "manifest.json"
     checks, controls = [], []
     base = [sys.executable, "-B", str(ROOT / "scripts/ops/safeAccept.py")]
@@ -53,6 +60,8 @@ def exercise(w, run, fundingOnly):
         checks.append({"case": target, "exit": proc.returncode})
         return proc.stdout
 
+    # Advance this owned chain one second per block. Signature-process startup time varies by host.
+    w.manager.request_blocking("anvil_setBlockTimestampInterval", [1])
     make("safe-draft-local")
     m = readRecord(manifest, 2_000_000)
     safe = safeContract(w, m["safeLocal"])
@@ -89,6 +98,13 @@ def exercise(w, run, fundingOnly):
         digest = verifiedDigest(w, safe, tx, "latest")
         receipt = mineControl(label, executionCall(w, safe, tx, sigs, owners))
         require(safeOutcome(safe, receipt, digest) == "success", label)
+
+    if scenario:
+        from checkSafeCloseout import exerciseCloseout
+        proofs = exerciseCloseout(w, m, run, command, make, controlCall, scenario)
+        newRecord(run / "closeout-summary.json", {"scenario": scenario, "checks": checks, "receipts": proofs})
+        print(scenario, "verified CLI results:", len(checks), "expected rejections:", sum(c["exit"] for c in checks))
+        return
 
     if not fundingOnly:
         opts, old, files = prepareSigned("initial")

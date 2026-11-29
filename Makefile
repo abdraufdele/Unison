@@ -194,3 +194,9 @@ safe-retry-local: ## Safe | Retry only a reconciled mined outer revert with curr
 
 safe-rehearse-funding: ## Safe | Exercise funding and opening cases after a fresh local threshold acceptance.
 	$(PY) -u scripts/ops/checkSafeAccept.py --funding-only
+
+.PHONY: safe-execute-direct-local safe-rehearse-closeout
+safe-execute-direct-local: ## Safe | Submit one inspected permissionless closeout call from its local EOA.
+	$(SAFE_ACCEPT) execute-direct $(SAFE_INPUT) --package "$$PACKAGE"
+safe-rehearse-closeout: ## Safe | Exercise all local closeout scenarios, or one named SCENARIO.
+	$(PY) -u scripts/ops/checkSafeAccept.py --closeout "$(SCENARIO)"
