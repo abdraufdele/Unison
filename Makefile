@@ -169,15 +169,28 @@ export PACKAGE OWNER REVIEWED_DIGEST SIGNATURE SIGNATURE_A SIGNATURE_B
 .PHONY: safe-draft-local safe-prepare safe-inspect safe-sign safe-execute-local safe-verify safe-rehearse
 safe-draft-local: ## Safe | Mine an unfunded Safe-owned mock draft on owned IPC into a new MANIFEST.
 	$(SAFE_ACCEPT) draft $(SAFE_INPUT)
-safe-prepare: ## Safe | Read a verified draft and write the typed acceptance to a new PACKAGE.
-	$(SAFE_ACCEPT) prepare $(SAFE_INPUT) --package "$$PACKAGE"
+safe-prepare: ## Safe | Read a verified draft and write the typed ACTION (default accept) to a new PACKAGE.
+	$(SAFE_ACCEPT) prepare $(SAFE_INPUT) --package "$$PACKAGE" --action "$${ACTION:-accept}"
 safe-inspect: ## Safe | Independently reconstruct the saved package and show all signed fields.
 	$(SAFE_ACCEPT) inspect $(SAFE_INPUT) --package "$$PACKAGE"
 safe-sign: ## Safe | Sign one inspected digest as OWNER into a new SIGNATURE (optional Foundry ACCOUNT).
 	$(SAFE_ACCEPT) sign $(SAFE_INPUT) --package "$$PACKAGE" --owner "$$OWNER" --reviewed-digest "$$REVIEWED_DIGEST" --account "$$ACCOUNT" --output "$$SIGNATURE"
-safe-execute-local: ## Safe | Send the exact acceptance using two detached signatures on owned local IPC.
+safe-execute-local: ## Safe | Send the exact typed action using two detached signatures on owned local IPC.
 	$(SAFE_ACCEPT) execute $(SAFE_INPUT) --package "$$PACKAGE" --signature "$$SIGNATURE_A" "$$SIGNATURE_B"
 safe-verify: ## Safe | Reconcile the journal and mined receipt for PACKAGE without resubmission.
 	$(SAFE_ACCEPT) verify $(SAFE_INPUT) --package "$$PACKAGE"
-safe-rehearse: ## Safe | Exercise local Safe preparation, separate signing, submission, recovery and negatives.
+safe-rehearse: ## Safe | Rehearse acceptance through activation with signed local transactions and failure controls.
 	$(PY) -u scripts/ops/checkSafeAccept.py
+
+.PHONY: safe-preview safe-manager-accept-local safe-refresh-local safe-retry-local safe-rehearse-funding
+safe-preview: ## Safe | Read the opening reference and funded activation preflight at one block.
+	$(SAFE_ACCEPT) preview $(SAFE_INPUT)
+safe-manager-accept-local: ## Safe | Independently accept the reviewed TERMS from the mock manager account.
+	$(SAFE_ACCEPT) manager-accept $(SAFE_INPUT) --terms "$$TERMS"
+safe-refresh-local: ## Safe | Publish a current parity reference on the verified owned local fixture.
+	$(SAFE_ACCEPT) refresh-local $(SAFE_INPUT) --terms "$$TERMS"
+safe-retry-local: ## Safe | Retry only a reconciled mined outer revert with current package and signatures.
+	$(SAFE_ACCEPT) execute $(SAFE_INPUT) --retry-outer --package "$$PACKAGE" --signature "$$SIGNATURE_A" "$$SIGNATURE_B"
+
+safe-rehearse-funding: ## Safe | Exercise funding and opening cases after a fresh local threshold acceptance.
+	$(PY) -u scripts/ops/checkSafeAccept.py --funding-only

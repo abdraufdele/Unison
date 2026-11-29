@@ -22,11 +22,11 @@ def main():
     run = Path(tempfile.mkdtemp(prefix="safe-accept-", dir=directory))
     print("Owned local receipt directory:", run)
     with ownedChain({"network": "local", "chainId": 31337}) as w:
-        exercise(w, run)
+        exercise(w, run, sys.argv[1:] == ["--funding-only"])
 
 
 # Reopen files on every CLI invocation so signer, executor and receipt verifier share only wire data.
-def exercise(w, run):
+def exercise(w, run, fundingOnly):
     manifest = run / "manifest.json"
     checks, controls = [], []
     base = [sys.executable, "-B", str(ROOT / "scripts/ops/safeAccept.py")]
@@ -44,7 +44,7 @@ def exercise(w, run):
 
     # Exercise the documented Make entry points for the draft and final acceptance, with clean local routing.
     def make(target, **settings):
-        env = dict(os.environ, IPC=signingEndpoint(w), MANIFEST=str(manifest), ACCOUNT="")
+        env = dict(os.environ, IPC=signingEndpoint(w), MANIFEST=str(manifest), ACCOUNT="", ACTION="")
         env.pop("MAKEFLAGS", None)
         env.pop("MAKEOVERRIDES", None)
         env.update({k: str(v) for k, v in settings.items()})
@@ -90,64 +90,65 @@ def exercise(w, run):
         receipt = mineControl(label, executionCall(w, safe, tx, sigs, owners))
         require(safeOutcome(safe, receipt, digest) == "success", label)
 
-    opts, old, files = prepareSigned("initial")
-    command("one signature", "execute", *opts, "--signature", files[0], error="two signatures required")
-    command("duplicate", "execute", *opts, "--signature", files[0], files[0], error="duplicate owner")
-    outsider = w.eth.accounts[6]
-    bad = readRecord(files[0], 1024)
-    bad.update(owner=outsider, signature=localSignature(w, safe, old["transaction"], outsider))
-    foreign = run / "outsider.json"
-    newRecord(foreign, bad)
-    command("unauthorized", "execute", *opts, "--signature", files[0], foreign, error="unauthorized owner")
-    bad["signature"] = "0x1234"
-    malformed = run / "malformed-signature.json"
-    newRecord(malformed, bad)
-    command("malformed signature", "execute", *opts, "--signature", files[0], malformed, error="malformed signature")
-    command("unreviewed digest", "sign", *opts, "--owner", owners[1], "--reviewed-digest", "0x00",
-            "--output", run / "unreviewed.json", error="pass the digest from independent inspection")
-    for field, value in (("to", sender), ("value", "1"), ("data", "0x1234"), ("nonce", "0"),
-                         ("chainId", "1301"), ("safeTxHash", "0x" + "00" * 32), ("operation", "1")):
-        altered = copy.deepcopy(old)
-        target = altered if field in ("chainId", "safeTxHash") else altered["transaction"]
-        target[field] = value
-        path = run / ("altered-" + field + ".json")
-        newRecord(path, altered)
-        command("altered " + field, "execute", "--package", path, "--signature", *files,
-                error="package differs from verified observation")
-    badPath = run / "oversize.json"
-    badPath.write_bytes(b" " * 8193)
-    command("oversized", "inspect", "--package", badPath, error="input exceeds size limit")
-    badPath = run / "malformed.json"
-    badPath.write_text('{"schema":1,"schema":2}')
-    command("ambiguous JSON", "inspect", "--package", badPath, error="duplicate JSON key")
-    # A second genuine endpoint has its own Anvil instance id, even with the same local chain id.
-    with ownedChain({"network": "local", "chainId": 31337}) as other:
-        command("wrong endpoint", "inspect", *opts, "--ipc", signingEndpoint(other), error="wrong endpoint")
-    wrong = copy.deepcopy(m)
-    wrong["addresses"]["vault"] = m["addresses"]["hook"]
-    wrongPath = run / "wrong-deployment.json"
-    newRecord(wrongPath, wrong)
-    command("wrong deployment", "inspect", *opts, "--manifest", wrongPath, error="runtime size mismatch")
-    hook = contract(w, "ServiceHook", m["addresses"]["hook"])
-    controlCall("competing-checkpoint", hook.address, hook.functions.checkpoint()._encode_transaction_data())
-    command("consumed nonce", "execute", *opts, "--signature", *files, error="Safe nonce consumed")
-    opts, old, files = prepareSigned("before-revision")
-    bindings = vault.functions.currentTerms().call().bindings
-    controlCall("changed-terms", vault.address, vault.functions.revise(bindings)._encode_transaction_data())
-    command("stale terms", "execute", *opts, "--signature", *files, error="terms changed")
-    sigs = [readRecord(path, 1024)["signature"] for path in files]
-    reverted = mineControl("outer-revert", executionCall(w, safe, old["transaction"], sigs, owners))
-    outer = verifyReceipt(w, m, old, reverted)
-    require(outer["outcome"] == "outer-revert", "expected mined outer revert")
-    # Use the release's permissive gas mode and current nonce with stale acceptance bytes for a mined inner failure.
-    control = copy.deepcopy(old)
-    tx = control["transaction"]
-    tx.update(safeTxGas="1000000", nonce=str(safe.functions.nonce().call()))
-    control["safeTxHash"] = verifiedDigest(w, safe, tx, "latest")
-    sigs = [localSignature(w, safe, tx, owner) for owner in owners[:2]]
-    failed = mineControl("inner-failure", executionCall(w, safe, tx, sigs, owners))
-    inner = verifyReceipt(w, m, control, failed)
-    require(inner["outcome"] == "inner-failure", "expected mined inner failure")
+    if not fundingOnly:
+        opts, old, files = prepareSigned("initial")
+        command("one signature", "execute", *opts, "--signature", files[0], error="two signatures required")
+        command("duplicate", "execute", *opts, "--signature", files[0], files[0], error="duplicate owner")
+        outsider = w.eth.accounts[6]
+        bad = readRecord(files[0], 1024)
+        bad.update(owner=outsider, signature=localSignature(w, safe, old["transaction"], outsider))
+        foreign = run / "outsider.json"
+        newRecord(foreign, bad)
+        command("unauthorized", "execute", *opts, "--signature", files[0], foreign, error="unauthorized owner")
+        bad["signature"] = "0x1234"
+        malformed = run / "malformed-signature.json"
+        newRecord(malformed, bad)
+        command("malformed signature", "execute", *opts, "--signature", files[0], malformed, error="malformed signature")
+        command("unreviewed digest", "sign", *opts, "--owner", owners[1], "--reviewed-digest", "0x00",
+                "--output", run / "unreviewed.json", error="pass the digest from independent inspection")
+        for field, value in (("to", sender), ("value", "1"), ("data", "0x1234"), ("nonce", "0"),
+                             ("chainId", "1301"), ("safeTxHash", "0x" + "00" * 32), ("operation", "1")):
+            altered = copy.deepcopy(old)
+            target = altered if field in ("chainId", "safeTxHash") else altered["transaction"]
+            target[field] = value
+            path = run / ("altered-" + field + ".json")
+            newRecord(path, altered)
+            command("altered " + field, "execute", "--package", path, "--signature", *files,
+                    error="package differs from verified observation")
+        badPath = run / "oversize.json"
+        badPath.write_bytes(b" " * 8193)
+        command("oversized", "inspect", "--package", badPath, error="input exceeds size limit")
+        badPath = run / "malformed.json"
+        badPath.write_text('{"schema":1,"schema":2}')
+        command("ambiguous JSON", "inspect", "--package", badPath, error="duplicate JSON key")
+        # A second genuine endpoint has its own Anvil instance id, even with the same local chain id.
+        with ownedChain({"network": "local", "chainId": 31337}) as other:
+            command("wrong endpoint", "inspect", *opts, "--ipc", signingEndpoint(other), error="wrong endpoint")
+        wrong = copy.deepcopy(m)
+        wrong["addresses"]["vault"] = m["addresses"]["hook"]
+        wrongPath = run / "wrong-deployment.json"
+        newRecord(wrongPath, wrong)
+        command("wrong deployment", "inspect", *opts, "--manifest", wrongPath, error="runtime size mismatch")
+        hook = contract(w, "ServiceHook", m["addresses"]["hook"])
+        controlCall("competing-checkpoint", hook.address, hook.functions.checkpoint()._encode_transaction_data())
+        command("consumed nonce", "execute", *opts, "--signature", *files, error="Safe nonce consumed")
+        opts, old, files = prepareSigned("before-revision")
+        bindings = vault.functions.currentTerms().call().bindings
+        controlCall("changed-terms", vault.address, vault.functions.revise(bindings)._encode_transaction_data())
+        command("stale terms", "execute", *opts, "--signature", *files, error="terms changed")
+        sigs = [readRecord(path, 1024)["signature"] for path in files]
+        reverted = mineControl("outer-revert", executionCall(w, safe, old["transaction"], sigs, owners))
+        outer = verifyReceipt(w, m, old, reverted)
+        require(outer["outcome"] == "outer-revert", "expected mined outer revert")
+        # Use the release's permissive gas mode and current nonce with stale acceptance bytes for a mined inner failure.
+        control = copy.deepcopy(old)
+        tx = control["transaction"]
+        tx.update(safeTxGas="1000000", nonce=str(safe.functions.nonce().call()))
+        control["safeTxHash"] = verifiedDigest(w, safe, tx, "latest")
+        sigs = [localSignature(w, safe, tx, owner) for owner in owners[:2]]
+        failed = mineControl("inner-failure", executionCall(w, safe, tx, sigs, owners))
+        inner = verifyReceipt(w, m, control, failed)
+        require(inner["outcome"] == "inner-failure", "expected mined inner failure")
     path = run / "current.json"
     make("safe-prepare", PACKAGE=path)
     files = []
@@ -173,7 +174,11 @@ def exercise(w, run):
     summary = {"network": "owned disposable Anvil 31337", "deployment": [
         {"step": r["step"], "hash": r["receipt"]["transactionHash"]} for r in m["receipts"]],
         "safe": safe.address, "vault": vault.address, "termsHash": package["termsHash"],
-        "controls": controls, "outer": outer, "inner": inner, "acceptance": result, "checks": checks}
+        "controls": controls, "acceptance": result, "checks": checks}
+    if not fundingOnly:
+        summary.update(outer=outer, inner=inner)
+    from checkSafeFunding import exerciseFunding
+    exerciseFunding(w, m, run, command, make, controlCall)
     newRecord(run / "summary.json", summary)
     print(json.dumps(summary, indent=2))
 

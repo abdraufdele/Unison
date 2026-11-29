@@ -1,6 +1,7 @@
-"""Prepare, review, separately sign and reconcile one Safe treasury acceptance on owned Anvil IPC."""
+"""Prepare, review, separately sign and reconcile typed Safe treasury actions on owned Anvil IPC."""
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -9,10 +10,14 @@ import subprocess
 from pathlib import Path
 
 from web3 import IPCProvider, Web3
-from deployment import checkSigner, deployAgreement, saveJournal, validateDeploymentBindings, verifyConstruction, wire
+from web3.exceptions import TransactionNotFound, Web3Exception
+from deployment import checkSigner, deployAgreement, sendOperation, saveJournal, validateDeploymentBindings, verifyConstruction, wire
 from environment import contract, endpointId, require
 from safeTransaction import (events, executionCall, localInstance, localSignature, recoverOwner,
                              safeContract, safeOutcome, transaction, verifiedDigest)
+
+from lifecycle import prepareAction
+from safeFunding import ACTIONS, SCHEMA as FUNDING_SCHEMA, custodyAt, fundingAction, openingPreview, verifyFunding
 
 SCHEMA = "unison.safe-accept.v1"
 
@@ -46,7 +51,7 @@ def newRecord(path, obj):
 
 
 # Observe the current supported roles, agreement and only authorized calldata at a canonical block.
-def packageAt(w, m, block):
+def packageAt(w, m, block, kind="accept"):
     p, a = m["safeLocal"], m["addresses"]
     safe = safeContract(w, p)
     v = contract(w, "AgreementVault", a["vault"]).functions
@@ -65,20 +70,26 @@ def packageAt(w, m, block):
     terms = read(v.currentTerms())
     expected = Web3.to_hex(read(v.termsHash()))
     require(terms.treasury == safe.address and terms.manager == m["manager"] and terms.revision >= 2
-            and terms.bindings.referenceAdapter == terms.bindings.referenceSource == a["adapter"]
-            and read(v.state()) == 0 and read(v.treasuryAcceptedRevision()) == 0
-            and block.timestamp < terms.activationCutoff, "treasury acceptance unavailable")
-    data = v.accept(expected)._encode_transaction_data()
-    tx = transaction(a["vault"], data, read(safe.functions.nonce()))
+            and terms.bindings.referenceAdapter == terms.bindings.referenceSource == a["adapter"], "unsupported parties or reference")
+    if kind == "accept":
+        require(read(v.state()) == 0 and read(v.treasuryAcceptedRevision()) == 0
+                and block.timestamp < terms.activationCutoff, "treasury acceptance unavailable")
+        fn = v.accept(expected)
+        description = (f"Record the Safe treasury's consent to AgreementVault revision {terms.revision} "
+                       f"with terms hash {expected}. Transfer 0 ETH. Approve no tokens.")
+        extra = {}
+    else:
+        fn, description, effects = fundingAction(w, m, kind, block, terms, expected)
+        extra = {"kind": kind, "effects": effects}
+    tx = transaction(fn.address, fn._encode_transaction_data(), read(safe.functions.nonce()))
     digest = verifiedDigest(w, safe, tx, block.number)
     require(w.eth.get_block(block.number).hash == block.hash, "observation block replaced")
-    return {"schema": SCHEMA, "chainId": str(w.eth.chain_id), "runId": m["runId"], "safe": safe.address,
+    return {"schema": SCHEMA if kind == "accept" else FUNDING_SCHEMA, "chainId": str(w.eth.chain_id), "runId": m["runId"], "safe": safe.address,
             "vault": a["vault"], "manager": m["manager"], "owners": owners, "threshold": str(threshold),
             "deploymentBlockHash": "0x" + m["anchor"]["hash"], "revision": str(terms.revision),
             "termsHash": expected, "transaction": tx, "safeTxHash": digest,
             "observation": {"number": str(block.number), "hash": Web3.to_hex(block.hash)},
-            "action": f"Record the Safe treasury's consent to AgreementVault revision {terms.revision} "
-                      f"with terms hash {expected}. Transfer 0 ETH. Approve no tokens."}
+            "action": description, **extra}
 
 
 # Rebuild every field from trusted config, deployed code and the specified canonical observation.
@@ -86,10 +97,12 @@ def inspectPackage(w, m, package, live=True):
     number = package["observation"]["number"]
     require(isinstance(number, str) and re.fullmatch(r"[0-9]{1,20}", number)
             and m["anchor"]["number"] <= int(number) <= w.eth.block_number, "invalid observation block")
-    rebuilt = packageAt(w, m, w.eth.get_block(int(number)))
-    require(package == rebuilt, "package differs from verified observation")
+    kind = package.get("kind", "accept")
+    rebuilt = packageAt(w, m, w.eth.get_block(int(number)), kind)
+    require(json.dumps(package, sort_keys=True) == json.dumps(rebuilt, sort_keys=True),
+            "package differs from verified observation")
     if live:
-        current = packageAt(w, m, w.eth.get_block("latest"))
+        current = packageAt(w, m, w.eth.get_block("latest"), kind)
         require(current["termsHash"] == rebuilt["termsHash"], "terms changed")
         require(current["transaction"]["nonce"] == rebuilt["transaction"]["nonce"], "Safe nonce consumed")
         require(dict(current, observation=rebuilt["observation"]) == rebuilt, "agreement or wallet changed")
@@ -108,11 +121,11 @@ def signPackage(w, m, package, owner, reviewed, account):
     else:
         sig = localSignature(w, safe, package["transaction"], owner)
     require(recoverOwner(w.eth.chain_id, safe.address, package["transaction"], sig) == owner, "wrong signer")
-    return {"schema": SCHEMA + ".signature", "owner": owner, "safeTxHash": reviewed, "signature": sig}
+    return {"schema": package["schema"] + ".signature", "owner": owner, "safeTxHash": reviewed, "signature": sig}
 
 
 # Reopen detached records and independently recover their signers before constructing execTransaction.
-def signedAcceptance(w, m, package, records):
+def signedAction(w, m, package, records):
     safe = safeContract(w, m["safeLocal"])
     tx = package["transaction"]
     require(len(records) == 2, "two signatures required")
@@ -120,31 +133,52 @@ def signedAcceptance(w, m, package, records):
     for record in records:
         sig = record["signature"]
         owner = recoverOwner(w.eth.chain_id, safe.address, tx, sig)
-        require(record == {"schema": SCHEMA + ".signature", "owner": owner, "safeTxHash": package["safeTxHash"],
+        require(record == {"schema": package["schema"] + ".signature", "owner": owner, "safeTxHash": package["safeTxHash"],
                            "signature": sig}, "altered detached signature")
         signatures.append(sig)
     return executionCall(w, safe, tx, signatures, package["owners"])
 
 
-# Compare contract-backed custody and both token balances on each side of a single mined transaction.
-def custodyAt(w, m, block):
-    a = m["addresses"]
-    vault = contract(w, "AgreementVault", a["vault"]).functions
-    escrow = contract(w, "CompensationEscrow", a["escrow"]).functions
-    reads = [vault.fundedPrincipal0(), vault.fundedPrincipal1(), vault.start(), vault.scheduledEnd(),
-             vault.positionId(), escrow.fundedBudget(), vault.managerAcceptedRevision()]
-    for role in ("token0", "token1"):
-        token = contract(w, "CustodyToken", a[role]).functions
-        reads.extend(token.balanceOf(addr) for addr in (m["treasury"], m["manager"], a["vault"], a["escrow"]))
-        reads.append(token.allowance(m["treasury"], a["vault"]))
-    return [fn.call(block_identifier=block) for fn in reads]
+# Attribute parent-to-block state changes only when every sibling trace is disjoint from verified accounts.
+def checkSiblings(w, m, block, receipt):
+    hashes = block.transactions
+    require(block.hash == receipt.blockHash and hashes[receipt.transactionIndex] == receipt.transactionHash,
+            "receipt is not canonically included")
+    require(len(hashes) <= 64, "inconclusive: block exceeds local trace limit")
+    watched = {address.lower() for address in [*m["addresses"].values(), m["treasury"], m["manager"]]}
+    for txHash in hashes:
+        if txHash == receipt.transactionHash:
+            continue
+        require(w.eth.get_transaction(txHash).type in (0, 1, 2, 3), "inconclusive sibling transaction type")
+        try:
+            traces = w.manager.request_blocking("trace_transaction", [Web3.to_hex(txHash)])
+        except (Web3Exception, ValueError, OSError) as error:
+            raise ValueError("inconclusive: local sibling trace unavailable") from error
+        require(traces and len(traces) <= 1024, "inconclusive sibling trace")
+        paths = {tuple(trace["traceAddress"]) for trace in traces if isinstance(trace.get("traceAddress"), list)}
+        require(() in paths and len(paths) == len(traces), "inconclusive sibling call tree")
+        for trace in traces:
+            path = tuple(trace["traceAddress"])
+            children = trace.get("subtraces")
+            require(type(children) is int and 0 <= children < len(traces)
+                    and all((*path, i) in paths for i in range(children))
+                    and trace.get("transactionHash") == Web3.to_hex(txHash)
+                    and trace.get("blockHash") == Web3.to_hex(block.hash), "inconclusive sibling trace identity")
+            required = {"call": ("from", "to"), "create": ("from",), "suicide": ("address", "refundAddress")}
+            kind, action = trace.get("type"), trace.get("action") or {}
+            require(kind in required and all(Web3.is_address(action.get(k)) for k in required[kind]),
+                    "inconclusive sibling effect")
+            result = trace.get("result") or {}
+            require(kind != "create" or trace.get("error") or Web3.is_address(result.get("address")),
+                    "inconclusive created address")
+            touched = [*action.values(), *result.values()]
+            require(not any(isinstance(value, str) and value.lower() in watched for value in touched),
+                    "inconclusive: sibling touches agreement accounts")
 
 
 # Reconcile canonical inclusion, exact outer input, Safe outcome, acceptance event, nonce and token custody.
 def verifyReceipt(w, m, package, receipt):
     block = w.eth.get_block(receipt.blockNumber)
-    require(block.hash == receipt.blockHash and list(block.transactions) == [receipt.transactionHash],
-            "verification requires a canonical single-transaction local block")
     safe = safeContract(w, m["safeLocal"])
     outer = w.eth.get_transaction(receipt.transactionHash)
     require(outer["from"] == m["safeLocal"]["executor"] and outer.to == safe.address and outer.value == 0,
@@ -155,6 +189,10 @@ def verifyReceipt(w, m, package, receipt):
     fn = executionCall(w, safe, package["transaction"], sigs, package["owners"])
     require(Web3.to_hex(outer.input) == fn._encode_transaction_data(), "mined calldata differs from package")
     outcome = safeOutcome(safe, receipt, package["safeTxHash"])
+    try:
+        checkSiblings(w, m, block, receipt)
+    except ValueError as error:
+        raise ValueError(f"Safe receipt outcome {outcome}; effect verification: {error}") from error
     n = block.number
     preNonce, postNonce = [safe.functions.nonce().call(block_identifier=b) for b in (n - 1, n)]
     expectedNonce = int(package["transaction"]["nonce"])
@@ -163,32 +201,52 @@ def verifyReceipt(w, m, package, receipt):
     vault = contract(w, "AgreementVault", package["vault"])
     party = events(vault.events.PartyAccepted, receipt, vault.address)
     consent = [vault.functions.treasuryAcceptedRevision().call(block_identifier=b) for b in (n - 1, n)]
-    require(custodyAt(w, m, n - 1) == custodyAt(w, m, n), "custody, activation or manager consent changed")
-    require(all(log.address in (safe.address, vault.address) for log in receipt.logs), "unexpected emitting contract")
-    if outcome == "success":
+    before, after = [custodyAt(w, m, height) for height in (n - 1, n)]
+    effects = {}
+    if outcome != "success":
+        require(not party and consent[0] == consent[1] and before == after, "failed action changed state")
+    elif package.get("kind"):
+        require(not party and consent[0] == consent[1], "unexpected consent change")
+        effects = verifyFunding(w, m, package, receipt, before, after)
+    else:
         expected = {"revision": int(package["revision"]), "termsHash": Web3.to_bytes(hexstr=package["termsHash"]),
                     "party": safe.address}
+        require(before == after and all(log.address in (safe.address, vault.address) for log in receipt.logs),
+                "unexpected acceptance effects")
         require(party == [expected] and consent == [0, expected["revision"]]
                 and vault.functions.termsHash().call(block_identifier=n) == expected["termsHash"],
                 "missing or mismatched treasury consent")
-    else:
-        require(not party and consent[0] == consent[1], "failed action changed consent")
     require(w.eth.get_block(n).hash == block.hash, "receipt block replaced")
     return {"outcome": outcome, "safeTxHash": package["safeTxHash"], "outerHash": Web3.to_hex(outer.hash),
             "executorNonce": str(outer.nonce), "safeNonceBefore": str(preNonce), "safeNonceAfter": str(postNonce),
-            "block": n, "blockHash": Web3.to_hex(block.hash), "treasuryAcceptedRevision": str(consent[1])}
+            "block": n, "blockHash": Web3.to_hex(block.hash), "treasuryAcceptedRevision": str(consent[1]), **effects}
 
 
 # Journal the intended sender nonce before sending, and keep the full receipt even if reconciliation fails.
-def executeAcceptance(w, m, package, records, journal):
-    fn = signedAcceptance(w, m, package, records)
+def executeAction(w, m, package, records, journal, retryOuter=False):
+    fn = signedAction(w, m, package, records)
     sender = m["safeLocal"]["executor"]
     require(sender in w.eth.accounts and fn.call({"from": sender}) is True, "Safe preflight failed")
+    gas = fn.estimate_gas({"from": sender})
+    gasLimit = min(w.eth.get_block("latest").gasLimit, gas + gas // 5)
     nonce = w.eth.get_transaction_count(sender, "pending")
     intent = {"executor": sender, "executorNonce": nonce, "afterBlock": w.eth.block_number,
               "safeTxHash": package["safeTxHash"], "dataHash": Web3.to_hex(Web3.keccak(hexstr=fn._encode_transaction_data()))}
-    newRecord(journal, intent)
-    txHash = fn.transact({"from": sender, "nonce": nonce})
+    if retryOuter:
+        prior = recoverReceipt(w, m, package, journal)
+        proof = verifyReceipt(w, m, package, prior)
+        require(proof["outcome"] == "outer-revert" and proof["safeNonceAfter"] == package["transaction"]["nonce"],
+                "retry requires a reconciled outer revert at the current nonce")
+        archive = journal.with_suffix("." + proof["outerHash"] + ".json")
+        saved = dict(readRecord(journal, 32768), outerHash=proof["outerHash"], receipt=wire(prior))
+        if archive.exists():
+            require(readRecord(archive, 32768) == saved, "prior submission archive differs")
+        else:
+            newRecord(archive, saved)
+        saveJournal(journal, intent)
+    else:
+        newRecord(journal, intent)
+    txHash = fn.transact({"from": sender, "nonce": nonce, "gas": gasLimit})
     intent["outerHash"] = Web3.to_hex(txHash)
     saveJournal(journal, intent)
     receipt = w.eth.wait_for_transaction_receipt(txHash, timeout=45)
@@ -210,22 +268,30 @@ def recoverReceipt(w, m, package, journal):
                  if tx["from"] == intent["executor"] and tx.nonce == intent["executorNonce"]]
         require(len(found) == 1, "submission unresolved; inspect pending executor nonce before any retry")
         txHash = found[0].hash
-    tx = w.eth.get_transaction(txHash)
+    try:
+        tx = w.eth.get_transaction(txHash)
+        receipt = w.eth.get_transaction_receipt(txHash)
+    except TransactionNotFound as error:
+        raise ValueError("submission unresolved: canonical receipt unavailable; preserve the journal") from error
     require(tx.nonce == intent["executorNonce"] and Web3.to_hex(Web3.keccak(tx.input)) == intent["dataHash"],
             "executor transaction replaced or journal mismatch")
-    return w.eth.get_transaction_receipt(txHash)
+    return receipt
 
 
 # Dispatch only the local fixture and typed accept workflow; all paths are supplied by the operator.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("draft", "prepare", "inspect", "sign", "execute", "verify"))
+    parser.add_argument("command", choices=("draft", "prepare", "inspect", "sign", "execute", "verify", "preview",
+                                           "manager-accept", "refresh-local"))
     for field in ("manifest", "package", "output", "ipc"):
         parser.add_argument("--" + field, type=Path, required=field in ("manifest", "ipc"))
     parser.add_argument("--signature", type=Path, nargs="*", default=[])
     parser.add_argument("--owner")
     parser.add_argument("--reviewed-digest")
     parser.add_argument("--account")
+    parser.add_argument("--action", choices=("accept", *ACTIONS), default="accept")
+    parser.add_argument("--terms")
+    parser.add_argument("--retry-outer", action="store_true")
     opts = parser.parse_args()
     ipc = opts.ipc.resolve(strict=True)
     w = Web3(IPCProvider(str(ipc), timeout=45))
@@ -240,8 +306,32 @@ def main():
             and m["endpointId"] == endpointId(config), "wrong endpoint or deployment identity")
     validateDeploymentBindings(w, config, m)
     verifyConstruction(w, m, localSafe=True)
-    if opts.command == "prepare":
-        result = packageAt(w, m, w.eth.get_block("latest"))
+    if opts.command == "preview":
+        block = w.eth.get_block("latest")
+        vault = contract(w, "AgreementVault", m["addresses"]["vault"]).functions
+        terms = Web3.to_hex(vault.termsHash().call(block_identifier=block.number))
+        result = dict(openingPreview(vault, terms, block.number), termsHash=terms, block=block.number,
+                      blockHash=Web3.to_hex(block.hash), activationCutoff=str(vault.activationCutoff().call(block_identifier=block.number)))
+        require(w.eth.get_block(block.number).hash == block.hash, "preview block replaced")
+    elif opts.command in ("manager-accept", "refresh-local"):
+        manager = opts.command == "manager-accept"
+        action, role = ("accept", "manager") if manager else ("publishOpening", "treasury")
+        fn, actor = prepareAction(w, config, m, action, role, opts.terms, None, {})
+        vault = contract(w, "AgreementVault", m["addresses"]["vault"])
+        if manager:
+            require(vault.functions.managerAcceptedRevision().call() != vault.functions.revision().call(),
+                    "manager has already accepted")
+        receipt = sendOperation(w, config, fn, actor if manager else m["safeLocal"]["executor"])
+        if manager:
+            checkSiblings(w, m, w.eth.get_block(receipt.blockNumber), receipt)
+            require(vault.functions.managerAcceptedRevision().call(block_identifier=receipt.blockNumber)
+                    == vault.functions.revision().call(block_identifier=receipt.blockNumber) and events(vault.events.PartyAccepted, receipt, vault.address) ==
+                    [{"party": actor, "termsHash": Web3.to_bytes(hexstr=opts.terms),
+                      "revision": vault.functions.revision().call(block_identifier=receipt.blockNumber)}],
+                    "manager acceptance missing")
+        result = {"action": action, "receipt": Web3.to_hex(receipt.transactionHash)}
+    elif opts.command == "prepare":
+        result = packageAt(w, m, w.eth.get_block("latest"), opts.action)
         newRecord(opts.package, result)
     else:
         result = inspectPackage(w, m, readRecord(opts.package, 8192), live=opts.command != "verify")
@@ -254,11 +344,15 @@ def main():
             journal = opts.manifest.parent / ("safe-" + result["safeTxHash"] + ".submission.json")
             if opts.command == "execute":
                 require(len(opts.signature) == 2, "two signatures required")
-                result = executeAcceptance(w, m, result, [readRecord(p, 1024) for p in opts.signature], journal)
+                with opts.manifest.open() as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    result = inspectPackage(w, m, result)
+                    result = executeAction(w, m, result, [readRecord(p, 1024) for p in opts.signature],
+                                           journal, opts.retry_outer)
             else:
                 result = verifyReceipt(w, m, result, recoverReceipt(w, m, result, journal))
             print(json.dumps(result, indent=2))
-            require(result["outcome"] == "success", "Safe acceptance was not executed")
+            require(result["outcome"] == "success", "Safe action was not executed")
             return
     print(json.dumps(result, indent=2))
 

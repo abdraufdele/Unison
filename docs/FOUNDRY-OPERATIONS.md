@@ -33,7 +33,7 @@ make foundry-action ACTION=read
 
 ## Local Safe treasury acceptance
 
-Run `make init prerequisites build` with the pinned toolchain, then `make safe-rehearse` for an isolated end-to-end run. It starts its own disposable Anvil, mines the draft and acceptance, checks failure and replay cases, writes receipts to the reported ignored directory, and stops the node. The following commands allow each actor to operate separately on a running local node.
+Run `make init prerequisites build` with the pinned toolchain, then `make safe-rehearse` for an isolated end-to-end run. It starts its own disposable Anvil, mines the draft, accepts, funds and activates, checks failure and replay cases, saves receipts to the reported ignored directory, and stops the node. Use `make safe-rehearse-funding` to exercise the funding/opening cases after a fresh threshold acceptance. The following commands allow each actor to operate separately on a running local node.
 
 ```sh
 mkdir -p .local/ops
@@ -61,9 +61,44 @@ make -s safe-verify
 
 **Commitments.** Safe enforces its chain/proxy domain, transaction fields, nonce and threshold. The vault enforces the expected terms hash, role and open consent window. The observation block, explanation and displayed ownership summary guide review. The observation time gives the signatures no extra expiry. The Safe nonce orders its signed calls. The executor nonce identifies the outer transaction and its possible replacement. The proxy's EVM account nonce participates in vault creation only.
 
-**Verification and restart.** Successful acceptance requires a canonical single-transaction local block, exact outer input, `ExecutionSuccess` for the recomputed digest, the vault's `PartyAccepted` event for this treasury and revision, consent changing from zero, and the correct Safe nonce increment. At the parent and receipt blocks the verifier compares principal, escrow budget, manager consent, activation, position, token balances and allowances. Keep the manifest and its sibling `safe-<digest>.submission.json` together. The executor reserves that journal before submission and records the hash before waiting. After a timeout, run `safe-verify`. It resolves a missing hash by recorded executor/nonce and exact input over at most 256 local blocks. A pending, missing, replaced or ambiguous result requires manual reconciliation. Preserve the journal. A confirmed outer revert leaves the Safe nonce available. An inner failure consumes it. Inspect state and prepare fresh signatures for changed bytes or nonce. Execution refuses to overwrite a previous intent for the same digest.
+**Verification and restart.** Successful acceptance requires canonical inclusion, exact outer input, `ExecutionSuccess` for the recomputed digest, the vault's `PartyAccepted` event for this treasury and revision, consent changing from zero, and the correct Safe nonce increment. At the parent and receipt blocks the verifier compares principal, escrow budget, manager consent, activation, position, token balances and allowances. Keep the manifest and its sibling `safe-<digest>.submission.json` together. The executor reserves that journal before submission and records the hash before waiting. After a timeout, run `safe-verify`. It resolves a missing hash by recorded executor/nonce and exact input over at most 256 local blocks. A pending, missing, replaced or ambiguous result requires manual reconciliation. Preserve the journal. A confirmed outer revert leaves the Safe nonce available. An inner failure consumes it. Inspect state and prepare fresh signatures for changed bytes or nonce. Normal execution preserves any previous intent for the same digest. For a confirmed status-zero receipt, `make safe-retry-local` revalidates the package, signatures, live nonce and state, reconciles the prior intent and archives its receipt before sending with a new executor nonce. An unresolved submission blocks this retry.
 
-The supported deployment profile is the unfunded Safe-owned mock draft created by `safe-draft-local`. The existing deployment manifest retains all infrastructure, nested vault creation, hook installation and binding receipts. An interrupted draft keeps its partial journal for inspection. Automatic draft resumption, a public receipt verifier and actions beyond acceptance remain pending. [Local execution evidence](DEVELOPMENT-EVIDENCE.md#mined-local-safe-acceptance)
+The supported deployment profile is the unfunded Safe-owned mock draft created by `safe-draft-local`. The existing deployment manifest retains all infrastructure, nested vault creation, hook installation and binding receipts. An interrupted draft keeps its partial journal for inspection. Automatic draft resumption and public Safe execution remain pending. [Local execution evidence](DEVELOPMENT-EVIDENCE.md#mined-local-safe-acceptance)
+
+## Local Safe funding and activation
+
+Start from the verified Safe draft and completed treasury consent above. Have the manager review the current revision and hash. Set `TERMS` to that exact hash. The independent local manager sends its own acceptance from its node account. Retain the returned receipt. Both acceptances must match the current revision before the operator prepares an approval or funding package.
+
+```sh
+make safe-manager-accept-local TERMS="$TERMS"
+export ACTION=approveA PACKAGE="$SAFE_RUN/approveA.json"
+make safe-prepare
+make -s safe-inspect
+```
+
+Use the separate owner inspection/signing and executor commands above, with fresh signature filenames for **each** package. Run `make safe-verify` after execution. Repeat this sequence in order with `ACTION=approveB PACKAGE="$SAFE_RUN/approveB.json"`, then `ACTION=fund PACKAGE="$SAFE_RUN/fund.json"`. The new actions use `unison.safe-funding.v1` and detached `unison.safe-funding.v1.signature` files. Each package carries its named action, terms, exact Safe fields and digest, readable effects, custody and allowance snapshot, and observation block. Existing acceptance packages retain their v1 encoding.
+
+| Typed action | Target and effect to review |
+|---|---|
+| `approveA`, `approveB` | Target the bound token. The spender is the vault on every pull in `AgreementVault.fund`. Read the signed terms' base-unit inventories and budget. A needs 2,000,000,000. B needs 2,100,000,000. The escrow receives the last 100,000,000 B. No approval is due to the escrow. |
+| `revokeA`, `revokeB` | Explicitly set the selected vault allowance to zero. An exact existing grant can be used directly for funding. A different nonzero grant requires separate revocation, verification and review before approving the exact amount. |
+| `fund` | One Safe CALL to `fund(termsHash)` pulls principal A/B into the vault and a separate B budget into escrow. Verify the vault's `Funded`, escrow's `BudgetCredited`, funded state, exact receipts and consumed allowances. Each previously mined approval persists if funding fails. |
+
+The ERC-20 bytes commit to token, spender and amount. The operator checks the displayed terms and revision again before submission. An existing allowance survives a revision, cancellation, cutoff or failed pull until the token records spending or revocation. A package or observation timestamp gives the allowance no expiry. This workflow supports the verified local exact-transfer token fixture. If a revision replaces the token or the deployment no longer passes verification, review any old token/vault grant directly in the Safe and revoke it there.
+
+**Opening.** On the owned mock fixture, publish a fresh parity observation and inspect the opening before preparing activation.
+
+```sh
+make safe-refresh-local TERMS="$TERMS"
+make -s safe-preview
+export ACTION=activate PACKAGE="$SAFE_RUN/activate.json"
+make safe-prepare
+make -s safe-inspect
+```
+
+Collect the two signatures separately, execute and verify as above. Preview pins the block and current reference/band. Once funded it includes the vault's full preflight, actual core price/tick, seed and available custody. Preparing, signing and sending recheck eligibility. Changed observations require fresh inspection. The onchain activation commits the terms hash and uses its execution-time observation and core state. The 60-second maximum reference age and exclusive activation cutoff apply at execution. Service starts at the mined activation timestamp. A live, newly refreshed observation can enable another attempt before cutoff. An unactivated agreement can be cancelled by the treasury before cutoff or by anyone at/after cutoff. Funded principal is then recoverable by a separate treasury idle withdrawal and unearned escrow B by a separate refund to the treasury. Safe closeout operator commands are pending.
+
+**Concurrent receipts.** Verification matches the exact outer input, expected Safe outcome/hash and action-specific logs. Custody, allowances, nonces, core position and clock reads are pinned to the parent or receipt block. For other transactions in that block the verifier checks local call traces for overlap with the agreement, Safe, core, tokens and other bound accounts. Disjoint siblings allow attribution. Overlap or unavailable evidence leaves the effect inconclusive, even if the Safe emitted success. The local trace budget is 64 transactions per block and 1,024 trace entries per sibling. When the message reports Safe success with inconclusive effects, the Safe has executed the signed transaction. Preserve its journal and investigate the other transaction's effects. Only a reconciled outer revert qualifies for the retry command. [Funding and opening evidence](DEVELOPMENT-EVIDENCE.md#mined-local-safe-funding-and-activation)
 
 ## Public configuration and signer selection
 
