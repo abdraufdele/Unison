@@ -2,6 +2,16 @@
 
 The viewer reads a single mock C1 agreement at one mined block. It opens in the accepted and fully funded state. The service clock shows the contract's projected entitlement at the displayed block alongside the last persisted checkpoint. Page load, polling and **Refresh reads** leave the chain at the same head. Select **Use this demo run** to operate the named local actors. [M6 comparison and economic limits](M6-COMPARISON.md)
 
+## Connected wallet workspace
+
+From the prepared checkout, run `make viewer-build`, then `make viewer-preview` and open [the wallet workspace](http://127.0.0.1:5173/wallet). The root page still opens the disposable local demo. The wallet workspace uses the injected provider for reads and simulations. It needs an accessible deployed mock agreement, its vault address and the operator’s completed `unison.deployment.v1` JSON file. Select Local Anvil (31337) or Unichain Sepolia (1301), choose the file and open the vault. The file stays in browser memory. A reload requires selecting it again. The demo launcher’s schema-1 manifest serves the separate root view.
+
+The reader checks the deployment block hash, creation transaction and receipt, compiled runtime identities, constructor route, pool and custody bindings, token scale and run identity. Sepolia also requires the pinned header and official PoolManager address and runtime. A Safe treasury requires the supported plain 2-of-3 configuration and pinned proxy, singleton and CreateCall code. The wallet needs RPC access to the relevant historical blocks and state. An account or network change discards the previous review.
+
+Read the displayed block number and hash alongside the terms, consent, funded principal, qualification, projected and persisted service, payment rights and recovery availability. The named treasury and manager can prepare consent. Once both accept, the treasury can review exact vault allowances and funding. The manager stays a direct caller when the treasury is a Safe. A Safe owner prepares a Safe CALL package using the current Safe nonce and a digest checked against the contract. The simulation is of the inner call. **Revalidate and download** repeats the identity, terms, role, allowance, nonce and simulation checks before exporting the unsigned review. Signing and transaction execution are the next milestone.
+
+Run `make check-wallet-browser` with the pinned local dependencies and Chromium available (set `CHROMIUM_PATH` if installed elsewhere). The harness starts its own Anvil, Vite preview and Chromium. The test provider exposes only reviewed read methods to the page. The fixture drives independent mined state changes outside the browser. Failed assertions capture the step, visible status, browser errors and a screenshot in ignored `.local/verification/wallet-browser/`. Regenerate the wallet ABI/runtime pins after intentional build changes with `python3 -B scripts/viewer/walletArtifacts.py`.
+
 ## Start, inspect and stop
 
 Restore the active root Git submodules before building. This is separate from replaying the preserved historical M1 experiment.

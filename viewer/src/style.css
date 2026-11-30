@@ -371,3 +371,17 @@ section {
 #statement code {
   overflow-wrap: anywhere;
 }
+
+.wallet .panel, .wallet-notice { margin: 16px 0; }
+.wallet-open { display: grid; gap: 1rem; }
+.wallet label { display: grid; gap: .35rem; font-weight: 600; }
+.wallet input, .wallet select { font: inherit; padding: .65rem; border: 1px solid #9eb7aa; border-radius: 6px; max-width: 100%; }
+.wallet-open button { justify-self: start; }
+.wallet-notice { border-left: 3px solid var(--teal); background: #e8f2eb; padding: .8rem 1rem; display: grid; }
+.wallet-notice:is([data-state="stale-state"],[data-state="wrong-network"],[data-state="reverted"],[data-state="rejected-signature"]) { background: #fff3dd; border-color: #aa7433; }
+.wallet-heading { margin: 2rem 0 1rem; }
+.wallet code, .wallet dd, .wallet pre { overflow-wrap: anywhere; }
+.wallet pre { white-space: pre-wrap; font-size: .85rem; }
+.wallet summary { cursor: pointer; font-weight: 650; }
+.wallet .panel button { margin: .35rem .45rem .35rem 0; }
+.wallet .twocol .panel { margin: 0; min-width: 0; }
