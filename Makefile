@@ -214,3 +214,8 @@ trade-preview: ## Interaction | Read isolated position depth at BLOCK for MOVEME
 	$(PY) scripts/ops/tradePreview.py --network "$$NETWORK" --config "$$CONFIG" --manifest "$$MANIFEST" --block "$$BLOCK" --movement-bps "$$MOVEMENT_BPS" $${IPC:+--ipc "$$IPC"} $${INPUT0:+--input0 "$$INPUT0"} $${INPUT1:+--input1 "$$INPUT1"}
 check-trade-preview: ## Checks | Compare the read-only trade preview with pinned core on an owned local chain.
 	$(PY) scripts/ops/checkTradePreview.py
+
+.PHONY: verify-invoice
+export STATEMENT CHAIN VAULT DEPLOYMENT_BLOCK DEPLOYMENT_HASH AS_OF_HASH HUMAN
+verify-invoice: ## Interaction | Independently verify a funded v1 statement using UNISON_INVOICE_RPC and a trusted creation anchor.
+	@$(PY) scripts/ops/verifyInvoice.py --statement "$$STATEMENT" --chain "$$CHAIN" --vault "$$VAULT" --deployment-block "$$DEPLOYMENT_BLOCK" --deployment-hash "$$DEPLOYMENT_HASH" $${AS_OF_HASH:+--as-of-hash "$$AS_OF_HASH"} $${HUMAN:+--human}

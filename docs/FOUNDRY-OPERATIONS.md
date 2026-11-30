@@ -170,6 +170,39 @@ make -s trade-preview MANIFEST=.local/ops/local.json BLOCK=latest MOVEMENT_BPS=1
 
 The hypothetical contains only the managed position. It rounds input up, output down and the effective fee per core swap step, including empty bitmap word boundaries. The stored tick determines active range membership. No installed liquidity, a retired position, an out-of-range stored tick, an edge, zero movement, zero input and dust have explicit reasons. Service qualification and its failure bits are reported separately. An in-range position can still supply depth after service stops and before exit. Uninitialized pools return an unavailable result. Failed identity or historical reads exit nonzero. Whole-pool routing, execution guarantees, fair value and attribution of manager contribution are outside this model. [Executed examples](DEVELOPMENT-EVIDENCE.md#isolated-position-trade-preview)
 
+## Independent invoice verification
+
+Use the pinned checkout and compiled artifacts used by the v1 statement. Supply your own chain ID, vault address and **vault creation** block number and hash from a trusted deployment record. Set `UNISON_INVOICE_RPC` privately to an absolute IPC socket or archive HTTP(S) endpoint. The verifier opens the saved file directly. It needs neither the demo server, a signer, a manifest nor its producer's cache. Choose an independent observation hash when checking a particular invoice cutoff. Without `AS_OF_HASH` a sender can choose an earlier canonical observation.
+
+```sh
+make -s verify-invoice STATEMENT=invoice.json CHAIN=31337 VAULT="$VAULT" \
+  DEPLOYMENT_BLOCK="$CREATION_HEIGHT" DEPLOYMENT_HASH="$CREATION_HASH" AS_OF_HASH="$OBSERVATION_HASH"
+```
+
+Use `HUMAN=1` for a settlement summary. The default JSON schema is `unison.invoice-verification.v1`. `coverage` identifies the chain, vault, verified headers, receipts and log counts. `references` lists canonical product events in order with their block, transaction and log identity. `reconstructed` contains the terms hash, funding height, core position history, clipped intervals, rights, withdrawals in token0/token1 order and token custody. Interval event indexes refer to `references`. Chain integers use decimal strings. Amounts use token base units. `differenceCount` counts discrepancies, `differences` lists up to 64 field paths with expected and supplied values, and `finding` identifies a blocking field or evidence gap. Descriptive producer text and its endpoint are unauthenticated annotations. The auxiliary viewer lens can be checked for runtime and bound core only.
+
+For automation that needs the four distinct process exit codes, invoke the Python entry point directly. GNU Make returns its own failure code.
+
+```sh
+python3 -B scripts/ops/verifyInvoice.py --statement invoice.json --chain 31337 --vault "$VAULT" \
+  --deployment-block "$CREATION_HEIGHT" --deployment-hash "$CREATION_HASH" --as-of-hash "$OBSERVATION_HASH"
+```
+
+| Exit | Status | Interpretation |
+|---:|---|---|
+| 0 | `verified` | All supported invoice fields match under the reported assumptions. |
+| 1 | `mismatch` | Malformed statement, wrong selected identity/anchor or differences from chain evidence. |
+| 2 | `incomplete` | Missing or inconsistent evidence, unresolved qualification, archive error, work limit, changing canonical history or ambiguous transfers. |
+| 3 | `unsupported` | Unrecognized schema/build/runtime or a deployment, funding history or file/window size outside v1 support. |
+
+Admission checks stop at the first blocking condition, beginning with file parsing and supported schema/build, then selected chain/vault and block pins. For an admitted statement, missing evidence takes precedence over a comparison result. A failed final canonical recheck therefore returns `incomplete` even when the report already contains field differences. A verified result is as of the named block. The verifier requires an externally chosen confirmation/finality policy for uses that need one.
+
+**Historical requirements.** Keep the creation parent and every block through the observation, including transaction lists, receipts, logs, code, storage and historical calls. State queries use EIP-1898 block hashes with `requireCanonical`. Product and selected pool logs are fetched in eight-block ranges and cross-checked against every receipt. The mock tokens emit no transfer events. Movement verification requires single-transaction movement blocks, successful direct product calls, signed product legs and both sides' balance changes. Vault and escrow custody are also checked at every block. Transaction-internal offsetting transfers cannot be individually proven from block-end balances. Missing evidence for a qualification transition or movement yields `incomplete`.
+
+V1 covers funded direct-CREATE C1 agreements on the reviewed six-decimal mock assets. It supports funded cancellation, early termination, expiry and blocked-payment recovery. The current exporter cannot represent an unfunded cancellation or prove nested Safe creation. Extending coverage would require a funding-optional history for drafts, or evidence of the exact nested CREATE and Safe execution plus transaction-level attribution for custody operations routed through the Safe. A funded anchor or an outer Safe receipt alone cannot establish vault creation. Existing v1 files require no migration.
+
+Files and individual RPC responses are limited to 2 MiB. Other limits include 128 blocks, eight transactions per block, 256 logs per receipt, 1,024 product logs, 2,048 product-plus-core logs, 6,000 RPC calls, a 180-second request budget and ten-second transport timeouts. A claimed journal failure also requires a matching reverted receipt and a historical call trace. Logs alone cannot enumerate reverted attempts, and unsubmitted or dropped attempts have no receipt. A provider can serve mutually consistent false or incomplete records. Choosing a second URL does not establish independent operators or a consensus proof. [Execution evidence](DEVELOPMENT-EVIDENCE.md#independent-invoice-verification)
+
 ## Public configuration and signer selection
 
 Use network config under `config/` or an ignored reviewed copy under `.local/ops/`. Set `UNISON_RPC_URL` privately for a credential-bearing provider. Leave shell tracing off. Forge receives the `unison_script` alias. The wrapper verifies the configured chain, pinned block hash, deployed PoolManager code identity and external storage read. The Solidity entry point independently pins the official public core and expected runtime. The fork pins and runtime settings are in [the network evidence](NETWORK-CHECKS.md). The canonical contracts and chain IDs were checked against the [Uniswap v4 deployments](https://developers.uniswap.org/docs/protocols/v4/deployments) and [Unichain network information](https://developers.uniswap.org/docs/unichain/technical-information/network-information).
