@@ -219,3 +219,7 @@ check-trade-preview: ## Checks | Compare the read-only trade preview with pinned
 export STATEMENT CHAIN VAULT DEPLOYMENT_BLOCK DEPLOYMENT_HASH AS_OF_HASH HUMAN
 verify-invoice: ## Interaction | Independently verify a v1/v2 statement using UNISON_INVOICE_RPC and a trusted creation anchor.
 	@$(PY) scripts/ops/verifyInvoice.py --statement "$$STATEMENT" --chain "$$CHAIN" --vault "$$VAULT" --deployment-block "$$DEPLOYMENT_BLOCK" --deployment-hash "$$DEPLOYMENT_HASH" $${AS_OF_HASH:+--as-of-hash "$$AS_OF_HASH"} $${HUMAN:+--human}
+
+.PHONY: check-combined
+check-combined: ## Checks | Measure matched Safe and EOA journeys with pinned previews and independent invoices.
+	$(PY) -u scripts/ops/checkCombined.py
