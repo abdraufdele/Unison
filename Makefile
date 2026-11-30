@@ -117,8 +117,8 @@ act-local: ## Interaction | Send a supported action on the validated local run.
 	$(OP) send-local $(ACT)
 broadcast-action: ## Future submission | Explicit Sepolia lifecycle transaction, ACCOUNT and matching CONFIRM_CHAIN.
 	$(OP) broadcast $(ACT) --account "$$ACCOUNT" --confirm-chain "$$CONFIRM_CHAIN"
-statement: ## Interaction | Export block-pinned JSON for a funded MANIFEST to stdout (use make -s).
-	$(OP) statement
+statement: ## Interaction | Export block-pinned JSON for a funded or cancelled MANIFEST to stdout (use make -s).
+	$(OP) statement $${IPC:+--ipc "$$IPC"}
 .PHONY: rehearse check-actions
 rehearse: ## Interaction | Run the Foundry purchase and closeout simulation against a fresh verified draft.
 	$(NET) rehearse
@@ -217,5 +217,5 @@ check-trade-preview: ## Checks | Compare the read-only trade preview with pinned
 
 .PHONY: verify-invoice
 export STATEMENT CHAIN VAULT DEPLOYMENT_BLOCK DEPLOYMENT_HASH AS_OF_HASH HUMAN
-verify-invoice: ## Interaction | Independently verify a funded v1 statement using UNISON_INVOICE_RPC and a trusted creation anchor.
+verify-invoice: ## Interaction | Independently verify a v1/v2 statement using UNISON_INVOICE_RPC and a trusted creation anchor.
 	@$(PY) scripts/ops/verifyInvoice.py --statement "$$STATEMENT" --chain "$$CHAIN" --vault "$$VAULT" --deployment-block "$$DEPLOYMENT_BLOCK" --deployment-hash "$$DEPLOYMENT_HASH" $${AS_OF_HASH:+--as-of-hash "$$AS_OF_HASH"} $${HUMAN:+--human}

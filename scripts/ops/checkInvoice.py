@@ -291,7 +291,7 @@ def operatorCase(w, folder, case):
 
     head = w.eth.get_block("latest")
     try:
-        obj = exportStatement(w,config,m)
+        obj = exportStatement(w,config,m,version=1)
     except ValueError as error:
         assert expectedError and expectedError in str(error), error
         # No genuine v1 export exists here. Exercise admission using only the minimum hostile envelope.
@@ -312,7 +312,17 @@ def operatorCase(w, folder, case):
     else:
         assert result["status"] == "verified", (result.get("finding"),result["differences"][:4])
         assert obj["terms"]["revision"] == "2" and result["reconstructed"]["rights"]["funded"] == "100000000"
-    return {"exports": int(not expectedError), "challenges": int(bool(expectedError))}
+    if case == "unfunded":
+        extended = exportStatement(w, config, m)
+        assert extended["schema"] == "unison.c1.statement.v2" and extended["creation"]["kind"] == "direct-create"
+        path.write_text(json.dumps(extended))
+        rpc = InvoiceRPC(endpoint)
+        try:
+            current = verifyFile(rpc, path, 31337, vault.address, first, Web3.to_hex(creation.blockHash), Web3.to_hex(head.hash))
+        finally:
+            rpc.http.close()
+        assert current["status"] == "verified" and current["reconstructed"]["rights"]["funded"] == "0", current.get("finding")
+    return {"exports": int(not expectedError), "challenges": int(bool(expectedError)), "v2Direct": int(case == "unfunded")}
 
 
 if __name__ == "__main__":

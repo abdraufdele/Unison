@@ -144,19 +144,19 @@ def deployment(w, addr, first, last):
 
 
 # Check direct constructor bytes, parties and each published revision against historical ABI-encoded terms.
-def verifyConsent(w, cs, t, events, headers, receipts):
+def verifyConsent(w, cs, t, events, headers, receipts, extended=False):
     v = cs["vault"]
     first = min(headers)
-    created = [r for r in receipts.values() if r.blockNumber == first and r.status and r.contractAddress == v.address]
-    need(len(created) == 1, "coverage.deployment", "v1 requires a top-level vault creation receipt", "unsupported")
-    tx = w.eth.get_transaction(created[0].transactionHash)
-    need(tx.blockHash == headers[first].hash and tx.to is None and tx["from"] == t.treasury,
-         "deployment.creator", "direct CREATE inclusion or creator disagrees")
-    computedAddress = Web3.to_checksum_address(Web3.keccak(rlp.encode([bytes.fromhex(tx["from"][2:]), tx.nonce]))[-20:])
-    need(computedAddress == v.address, "deployment.creator", "CREATE address disagrees with sender and account nonce")
     pubs = [e for e in events if e["name"] == "TermsPublished"]
-    need(pubs and pubs[0]["transactionHash"] == tx.hash and len(pubs) == t.revision,
-         "terms.revision", "publication sequence incomplete")
+    need(pubs and pubs[0]["block"] == first and len(pubs) == t.revision, "terms.revision", "publication sequence incomplete")
+    receipt = receipts[pubs[0]["transactionHash"]]
+    direct = receipt.contractAddress == v.address
+    need(direct or extended, "coverage.deployment", "v1 requires a top-level vault creation receipt", "unsupported")
+    tx = w.eth.get_transaction(receipt.transactionHash)
+    need(tx.hash == receipt.transactionHash and tx.blockHash == headers[first].hash, "deployment.creator", "creation inclusion differs")
+    if direct:
+        computed = Web3.to_checksum_address(Web3.keccak(rlp.encode([bytes.fromhex(tx["from"][2:]), tx.nonce]))[-20:])
+        need(tx.to is None and tx["from"] == t.treasury and computed == v.address, "deployment.creator", "direct CREATE differs")
     typeName = collapse_if_tuple(next(f for f in v.abi if f.get("name") == "currentTerms")["outputs"][0])
     schema = Web3.keccak(text="Unison.AgreementVault.Terms.v1")
     digest = None
@@ -169,11 +169,42 @@ def verifyConsent(w, cs, t, events, headers, receipts):
              v.functions.termsHash().call(block_identifier=n) == digest, f"block/{n}/terms", "terms digest disagreement")
         if revision == 1:
             init = v.constructor(historical.agreementId, historical.manager, historical.bindings).data_in_transaction
-            need(bytes(tx.input) == Web3.to_bytes(hexstr=init), "deployment.initCode", "constructor differs", "unsupported")
+            creation = dict(transactionHash=tx.hash, creator=t.treasury, vault=v.address, initCodeHash=Web3.keccak(hexstr=init))
+            need(historical.treasury == t.treasury and historical.manager == t.manager, "creation.parties", "initial parties differ")
+            if not direct:
+                from invoiceSafe import nestedCreation
+                creation.update(nestedCreation(w, v.address, historical, init, receipt, headers[first]))
+            else:
+                creation["kind"] = "direct-create"
+                need(bytes(tx.input) == Web3.to_bytes(hexstr=init), "deployment.initCode", "constructor differs", "unsupported")
     last = max(headers)
     need(historical == t and v.functions.termsHash().call(block_identifier=last) == digest,
          f"block/{last}/terms", "as-of terms differ from the last authenticated revision")
     fund = [e for e in events if e["name"] == "Funded"]
+    if extended:
+        # Revisions clear consent. Check the event domain for every acceptance, including obsolete revisions.
+        parties = set()
+        for event in events:
+            args = event["args"]
+            if event["name"] == "TermsPublished":
+                revision, current = args["revision"], args["termsHash"]
+                parties.clear()
+            elif event["name"] == "PartyAccepted":
+                party = args["party"]
+                need(args["termsHash"] == current and args["revision"] == revision and party in (t.manager,t.treasury)
+                     and party not in parties, "terms.acceptance", "invalid revision consent")
+                parties.add(party)
+            elif event["name"] == "Cancelled":
+                need(args["termsHash"] == current and args["revision"] == revision and
+                     (args["caller"] == t.treasury or event["timestamp"] >= t.activationCutoff), "cancel", "cancellation domain differs")
+        for fn, party in ((v.functions.managerAcceptedRevision(), t.manager), (v.functions.treasuryAcceptedRevision(), t.treasury)):
+            need(fn.call(block_identifier=last) == (t.revision if party in parties else 0), "terms.acceptance", "stored consent differs")
+        if not fund:
+            need(any(e["name"] == "Cancelled" for e in events), "coverage.fundedAnchor", "unfunded observation requires cancellation", "unsupported")
+            need(not any(e["name"] in ("Activated","BudgetCredited","CompensationClaimed","BudgetRefunded") for e in events)
+                 and all(fn.call(block_identifier=last) == 0 for fn in (v.functions.fundedPrincipal0(),
+                     v.functions.fundedPrincipal1(), cs["escrow"].functions.fundedBudget())), "funding", "unexpected funding or service")
+            return digest, None, creation
     need(len(fund) == 1, "coverage.fundedAnchor", "v1 requires exactly one successful funding", "unsupported")
     funding = fund[0]
     accepted = [e for e in events[events.index(pubs[-1])+1:events.index(funding)] if e["name"] == "PartyAccepted"]
@@ -190,4 +221,4 @@ def verifyConsent(w, cs, t, events, headers, receipts):
                       (v.functions.fundedPrincipal0(), t.parameters.inventory0), (v.functions.fundedPrincipal1(), t.parameters.inventory1),
                       (cs["escrow"].functions.fundedBudget(), t.parameters.budget)):
         need(fn.call(block_identifier=n) == value, f"block/{n}/funding", "funding state differs")
-    return digest, n
+    return digest, n, creation

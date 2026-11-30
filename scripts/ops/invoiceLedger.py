@@ -165,10 +165,12 @@ def reconstructClock(w, cs, terms, pool, timeline, headers):
 
 
 # Use event legs, fixed beneficiaries, historical two-sided balances and independent entitlement at payment time.
-def reconstructMoney(cs, t, events, intervals, clock, headers, receipts):
+def reconstructMoney(cs, t, events, intervals, clock, headers, receipts, routed, unfunded):
     vault, escrow, core = (cs[k].address for k in ("vault","escrow","core"))
     tokens = [cs["token0"], cs["token1"]]
     treasury, manager, budget, duration = t.treasuryRecipient, t.managerRecipient, t.parameters.budget, t.parameters.duration
+    if unfunded:
+        budget = 0
     paid = returned = 0
     rows, changes = [], defaultdict(Counter)
     withdrawn = [0, 0]
@@ -221,7 +223,8 @@ def reconstructMoney(cs, t, events, intervals, clock, headers, receipts):
                 transfer(name, asset, sender, recipient, abs(net), vaultPrincipalDelta=p, vaultFeeDelta=f)
         else:
             continue
-        need(len(headers[n].transactions) == 1 and receipts[event["transactionHash"]].to in (vault, escrow),
+        need(len(headers[n].transactions) == 1 and (receipts[event["transactionHash"]].to in (vault, escrow)
+             or event["transactionHash"] in routed),
              f"block/{n}/movements", "cannot attribute movement within this block/transaction")
 
     # Reuse only identical historical balance reads during this verification.
@@ -241,15 +244,25 @@ def reconstructMoney(cs, t, events, intervals, clock, headers, receipts):
         balances["vaultBeforeDeploymentBlock"] = balance(asset, vault, min(headers)-1)
         for role, addr in (("vault",vault),("escrow",escrow)):
             expected = balance(asset, addr, min(headers)-1)
+            outside = expected
             for number in headers:
                 expected += changes[number][asset, addr]
-                need(balance(asset, addr, number) == expected, f"block/{number}/custody/{role}",
+                actual = balance(asset, addr, number)
+                if unfunded and actual > expected:
+                    need(len(headers[number].transactions) == 1, f"block/{number}/custody", "ambiguous unsolicited balance change")
+                    outside += actual - expected
+                    expected = actual
+                need(actual == expected, f"block/{number}/custody/{role}",
                      "unexplained custody movement")
+            if unfunded:
+                balances.setdefault("outsideProductNet", {})[role] = outside
         custody[token.address] = balances
     earned = budget * clock["q"] // duration
     terminal = clock["lifecycle"] in ("Expired","Cancelled","Terminated")
     derived = dict(clock, funded=budget, earned=earned, claimed=paid, refunded=returned, reserved=earned-paid,
                    claimable=earned-paid, refundable=budget-earned-returned if terminal else 0, escrowB=budget-paid-returned)
+    if unfunded:
+        derived["escrowB"] = custody[tokens[1].address]["outsideProductNet"]["escrow"]
     e, v, h = (cs[k].functions for k in ("escrow","vault","hook"))
     reads = {key: fn.call(block_identifier=last) for key,fn in dict(
         start=v.start(),end=v.scheduledEnd(),effectiveStop=v.effectiveStop(),ownedLiquidity=v.positionLiquidity(),

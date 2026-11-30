@@ -1,4 +1,4 @@
-"""Verify a v1 invoice against independently selected read-only chain evidence."""
+"""Verify a supported C1 invoice against independently selected read-only chain evidence."""
 
 import argparse
 import json
@@ -24,7 +24,7 @@ from artifacts import buildId
 LIMIT = 2 * 1024 * 1024
 EXIT = {"verified": 0, "mismatch": 1, "incomplete": 2, "unsupported": 3}
 READS = {"eth_chainId", "eth_getBlockByNumber", "eth_getCode", "eth_getStorageAt", "eth_getTransactionByHash",
-         "eth_getTransactionReceipt", "eth_getLogs", "eth_call", "debug_traceTransaction"}
+         "eth_getTransactionReceipt", "eth_getTransactionCount", "eth_getLogs", "eth_call", "debug_traceTransaction"}
 
 
 class InvoiceRPC(BaseProvider):
@@ -44,7 +44,7 @@ class InvoiceRPC(BaseProvider):
         remaining = self.deadline - time.monotonic()
         need(method in READS and self.count <= 6000 and remaining > 0, "rpc", "method or work budget exceeded")
         timeout = min(10, remaining)
-        if method in ("eth_getCode", "eth_call", "eth_getStorageAt"):
+        if method in ("eth_getCode", "eth_call", "eth_getStorageAt", "eth_getTransactionCount"):
             number = params[-1]
             need(number in self.headers, "rpc.block", "no independently read header for historical state")
             params = [*params[:-1], {"blockHash": self.headers[number], "requireCanonical": True}]
@@ -145,8 +145,20 @@ def headerFields(b):
 
 
 # Authenticate optional journal claims against failed inclusions and read-only call traces, never replay a transfer.
-def failedReceipts(w, supplied, receipts, headers, cs):
+def failedReceipts(w, supplied, receipts, headers, cs, extended):
     need(isinstance(supplied,list) and len(supplied) <= 128, "knownFailedReceipts", "invalid failure list", "mismatch")
+    if extended:
+        # Even an omitted failure record must be recovered for a direct manager claim in this window.
+        indexed = {entry.get("hash") for entry in supplied if isinstance(entry,dict) and isinstance(entry.get("hash"),str)}
+        supplied = list(supplied)
+        manager = cs["vault"].functions.manager().call(block_identifier=max(headers))
+        for r in receipts.values():
+            if r.status == 0 and r.to == cs["escrow"].address and r["from"] == manager:
+                tx = w.eth.get_transaction(r.transactionHash)
+                need(tx.blockHash == r.blockHash, "knownFailedReceipts", "failed claim inclusion changed")
+                if tx.input == Web3.keccak(text="claim()")[:4] and Web3.to_hex(tx.hash) not in indexed:
+                    supplied.append({"hash": Web3.to_hex(tx.hash)})
+        need(len(supplied) <= 128, "knownFailedReceipts", "failure history exceeds supported window")
     expected, seen = [], set()
     for i, entry in enumerate(supplied):
         field = f"knownFailedReceipts[{i}]"
@@ -181,7 +193,8 @@ def failedReceipts(w, supplied, receipts, headers, cs):
 
 # Verify all financial and identity fields using records selected by independent chain/vault/creation pins.
 def inspectInvoice(w, obj, chain, vault, first, firstHash, asOfHash, report):
-    need(obj.get("schema") == "unison.c1.statement.v1", "schema", "unsupported statement schema", "unsupported")
+    extended = obj.get("schema") == "unison.c1.statement.v2"
+    need(extended or obj.get("schema") == "unison.c1.statement.v1", "schema", "unsupported statement schema", "unsupported")
     need(__debug__ and obj.get("buildId") == BUILD and buildId() == BUILD, "buildId", "unsupported or unavailable source/build", "unsupported")
     need(w.eth.chain_id == chain, "chainId", "selected provider serves another chain", "mismatch")
     need(obj.get("chainId") == str(chain), "chainId", "invoice names another chain", "mismatch")
@@ -209,9 +222,14 @@ def inspectInvoice(w, obj, chain, vault, first, firstHash, asOfHash, report):
     report["coverage"] = jsonValue(dict(chainId=chain,vault=vault,first=first,deploymentHash=headers[first].hash,last=last,asOfHash=block.hash,
                                   blocks=len(headers),receipts=len(receipts),productAndCoreLogs=len(timeline),
                                   revertedReceipts=sum(r.status == 0 for r in receipts.values())))
-    digest, funded = verifyConsent(w,cs,terms,timeline,headers,receipts)
+    digest, funded, creation = verifyConsent(w,cs,terms,timeline,headers,receipts,extended)
     events, intervals, clock, closed, positionHistory = reconstructClock(w,cs,terms,pool,timeline,headers)
-    rows, custody, derived, observed, withdrawn = reconstructMoney(cs,terms,events,intervals,clock,headers,receipts)
+    routed = set()
+    if creation["kind"] == "safe-create":
+        from invoiceSafe import safeActions
+        routed = safeActions(w,cs,terms,events,receipts,headers,creation["transactionHash"])
+    rows, custody, derived, observed, withdrawn = reconstructMoney(cs,terms,events,intervals,clock,headers,receipts,
+                                                                  routed, funded is None)
     addresses = {k:cs[k].address for k in ("vault","escrow","core","hook","adapter")}
     if "tokenA" in addr or "lens" in addr:
         addresses.update(tokenA=cs["token0"].address,tokenB=cs["token1"].address)
@@ -226,7 +244,7 @@ def inspectInvoice(w, obj, chain, vault, first, firstHash, asOfHash, report):
         initHash = Web3.keccak(hexstr=hookInit.data_in_transaction)
         factory = None
         for r in receipts.values():
-            if r.blockNumber > funded or not r.to or not r.status:
+            if r.blockNumber > (funded or last) or not r.to or not r.status:
                 continue
             tx = w.eth.get_transaction(r.transactionHash)
             need(tx.blockHash == r.blockHash, "deployment.factory", "transaction inclusion changed")
@@ -243,15 +261,17 @@ def inspectInvoice(w, obj, chain, vault, first, firstHash, asOfHash, report):
         need(factory, "deployment.factory", "missing CREATE2 installation evidence")
         checkCode(w,factory,"HookInstaller",last)
         addresses["factory"] = factory
-    failures = failedReceipts(w,obj.get("knownFailedReceipts"),receipts,headers,cs)
-    expected = dict(schema="unison.c1.statement.v1", chainId=chain, buildId=BUILD, runId=terms.agreementId,
+    failures = failedReceipts(w,obj.get("knownFailedReceipts"),receipts,headers,cs,extended)
+    expected = dict(schema=obj["schema"], chainId=chain, buildId=BUILD, runId=terms.agreementId,
         addresses=addresses, terms=terms, termsHash=digest,
-        coverage=dict(deployment=headerFields(headers[first]), fundedAnchor=headerFields(headers[funded]),
+        coverage=dict(deployment=headerFields(headers[first]), fundedAnchor=headerFields(headers[funded]) if funded else None,
                       asOf=headerFields(block), blocks=[headerFields(b) for b in headers.values()]),
         tokens=[dict(symbol="Mock "+letter,address=cs[k].address,decimals=6) for k,letter in (("token0","A"),("token1","B"))],
         events=events,intervals=intervals,movements=rows,derived=derived,contractReads=observed,custodyAtAsOf=custody,
         closeEventEmitted=closed,calculation="floor(funded * q / originalDuration)",reconciliation="matched",
         knownFailedReceipts=failures)
+    if extended:
+        expected["creation"] = creation
     # Descriptive producer metadata has no chain commitment and is never evaluated or echoed.
     for key in ("endpoint","provenance","limitations"):
         need(key in obj and isinstance(obj[key], list if key=="limitations" else str), key, "missing annotation", "mismatch")
@@ -268,7 +288,7 @@ def inspectInvoice(w, obj, chain, vault, first, firstHash, asOfHash, report):
 # Keep source/coverage failures separate from authenticated differences in the exported values.
 def verifyFile(provider, path, chain, vault, first, firstHash, asOfHash=None):
     report = dict(schema="unison.invoice-verification.v1", supportedStatement="unison.c1.statement.v1",
-                  supportedBuild=BUILD, coverage={}, differences=[], differenceCount=0,
+                  supportedStatements=["unison.c1.statement.v1","unison.c1.statement.v2"], supportedBuild=BUILD, coverage={}, differences=[], differenceCount=0,
                   assumptions=["Caller-selected chain, vault and canonical creation hash.",
                       "Archive provider faithfully serves headers, receipts, logs, code, traces and storage.",
                       "Final header recheck only. Finality and provider independence require external evidence.",
@@ -276,6 +296,8 @@ def verifyFile(provider, path, chain, vault, first, firstHash, asOfHash=None):
     try:
         need(isinstance(provider, InvoiceRPC), "rpc", "hash-bound read-only transport required")
         obj = readExport(path)
+        if obj.get("schema") in report["supportedStatements"]:
+            report["supportedStatement"] = obj["schema"]
         inspectInvoice(Web3(provider),obj,chain,vault,first,firstHash,asOfHash,report)
         report["status"] = "mismatch" if report["differenceCount"] else "verified"
     except Finding as error:
@@ -303,7 +325,7 @@ def main():
     finally:
         rpc.http.close()
     if args.human:
-        print("Invoice",result["status"],"under the V1 coverage assumptions.")
+        print("Invoice",result["status"],"under the stated coverage assumptions.")
         coverage = result["coverage"]
         if coverage:
             print(f"Chain {coverage['chainId']} vault {coverage['vault']} at block {coverage['last']} {coverage['asOfHash']}")

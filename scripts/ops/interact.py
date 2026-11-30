@@ -16,6 +16,7 @@ from network import confirmPublic
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("command", choices=["read", "simulate", "send-local", "broadcast", "statement"])
+    p.add_argument("--ipc", help="local read-only statement socket")
     p.add_argument("--network", required=True, choices=CHAINS)
     p.add_argument("--config")
     p.add_argument("--manifest", required=True, type=Path)
@@ -37,7 +38,12 @@ def main():
         confirmPublic(c, args.account, args.confirm_chain)
     if args.command == "send-local":
         require(args.network == "local", "local send requires local manifest")
-    w = Web3(OperatorRpc(c["rpc"], request_kwargs={"timeout": 30}))
+    if args.ipc:
+        require(args.command == "statement" and args.network == "local", "IPC override is for local statement reads")
+        c["rpc"] = str(Path(args.ipc).resolve(strict=True))
+        w = Web3(Web3.IPCProvider(c["rpc"], timeout=30))
+    else:
+        w = Web3(OperatorRpc(c["rpc"], request_kwargs={"timeout": 30}))
     checkNetwork(w, c)
     with args.manifest.open() as f:
         if isSend:
