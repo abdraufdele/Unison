@@ -70,7 +70,7 @@ def matchLogs(queried, recorded):
 
 
 # Collect bounded block history and reconcile product events with transaction receipts.
-def history(run, first, last, journal):
+def history(run, first, last, journal, creation=None):
     eth = run.w.eth
     decoders = {c.address: {Web3.to_bytes(hexstr=event.topic): event for event in c.events}
                 for c in (run.v, run.hook, run.esc)}
@@ -95,12 +95,25 @@ def history(run, first, last, journal):
                     and r.transactionIndex == index, "Receipt does not belong to the requested block.")
             if n == first and r.status and r.contractAddress == run.v.address:
                 deployed = True
+            if (creation and creation["kind"] == "safe-create" and n == first and r.status
+                    and tx == creation["transactionHash"] and r.to == creation["safe"]):
+                deployed = True
             for log in r.logs:
                 if log.address in decoders:
                     require(r.status and log.blockHash == b.hash and log.blockNumber == n and
                             log.transactionHash == tx and log.transactionIndex == index, "Invalid receipt log.")
                     logs.append(log)
             entry = known.pop(Web3.to_hex(tx), None)
+            if creation and not entry and not r.status and r.to == run.esc.address:
+                call = eth.get_transaction(tx)
+                if (call.input == Web3.keccak(text="claim()")[:4] and
+                        r["from"] == run.esc.functions.managerRecipient().call(block_identifier=n)):
+                    trace = run.w.manager.request_blocking("debug_traceTransaction", [Web3.to_hex(tx),
+                        {"tracer":"callTracer","tracerConfig":{"onlyTopCall":True}}])
+                    data = Web3.to_hex(Web3.keccak(text="TransferFailed(address)")[:4]) + run.b.address[2:].lower().zfill(64)
+                    require(trace.get("error") and trace.get("output","").lower() == data, "Unresolved manager claim failure.")
+                    entry = dict(action="failedClaim", hash=Web3.to_hex(tx), sender=r["from"], target=r.to,
+                                 error="TransferFailed(address)", revertData=data, block=n)
             if entry:
                 require(r.status == 0 and not r.logs and r.to == entry["target"] and r["from"] == entry["sender"]
                         and entry["block"] == n, "Demo failure history disagrees with its mined receipt.")
@@ -255,9 +268,10 @@ def statement(session, run_id, number, blockHash):
     require(anchor <= number <= eth.block_number, "As-of block is outside the funded run.")
     last = eth.get_block(number)
     require(Web3.to_hex(last.hash) == blockHash, "As-of block hash changed.")
-    first = creationBlock(run, anchor)
+    creation = m.get("creation")
+    first = anchor if creation else creationBlock(run, anchor)
     require(number-first < 128, "Incomplete coverage: maximum 128 blocks per local statement.")
-    events, blocks, failed = history(run, first, number, session.history)
+    events, blocks, failed = history(run, first, number, session.history, creation)
     require(blocks[number].hash == last.hash and Web3.to_hex(blocks[anchor].hash) == m["anchor"]["hash"],
             "Funded or as-of block changed during receipt scan.")
     vault = run.w.eth.contract(address=run.v.address, abi=run.v.abi, decode_tuples=True)
@@ -276,19 +290,24 @@ def statement(session, run_id, number, blockHash):
     require(publications and publications[0]["block"] == first and
             [e["args"]["revision"] for e in publications] == list(range(1, terms.revision+1)) and
             publications[-1]["args"]["termsHash"] == terms_hash, "Missing or inconsistent terms revision.")
-    funding, credit = single("Funded"), single("BudgetCredited")
-    f = funding["args"]
-    accepts = [e for e in events if e["name"] == "PartyAccepted" and e["args"]["revision"] == terms.revision]
-    require(len(accepts) == 2 and {e["args"]["party"] for e in accepts} == {terms.treasury, terms.manager}
-            and all(e["args"]["termsHash"] == terms_hash and events.index(publications[-1]) < events.index(e)
-                    < events.index(funding) for e in accepts), "Missing or inconsistent acceptance evidence.")
-    budget = f["budget"]
-    require(funding["block"] == anchor and f["termsHash"] == terms_hash and f["revision"] == terms.revision
-            and f["escrow"] == run.esc.address and credit["transactionHash"] == funding["transactionHash"]
-            and credit["args"] == {"token": run.b.address, "amount": budget}
-            and (f["principal0"], f["principal1"], budget) ==
-                (terms.parameters.inventory0, terms.parameters.inventory1, terms.parameters.budget),
-            "Funding disagrees with accepted terms or escrow credit.")
+    funding, credit = single("Funded", not creation), single("BudgetCredited", not creation)
+    if funding:
+        require(credit, "Funded event without budget credit.")
+        f = funding["args"]
+        accepts = [e for e in events if e["name"] == "PartyAccepted" and e["args"]["revision"] == terms.revision]
+        require(len(accepts) == 2 and {e["args"]["party"] for e in accepts} == {terms.treasury, terms.manager}
+                and all(e["args"]["termsHash"] == terms_hash and events.index(publications[-1]) < events.index(e)
+                        < events.index(funding) for e in accepts), "Missing or inconsistent acceptance evidence.")
+        budget = f["budget"]
+        require((creation or funding["block"] == anchor) and f["termsHash"] == terms_hash and f["revision"] == terms.revision
+                and f["escrow"] == run.esc.address and credit["transactionHash"] == funding["transactionHash"]
+                and credit["args"] == {"token": run.b.address, "amount": budget}
+                and (f["principal0"], f["principal1"], budget) ==
+                    (terms.parameters.inventory0, terms.parameters.inventory1, terms.parameters.budget),
+                "Funding disagrees with accepted terms or escrow credit.")
+    else:
+        require(not credit and single("Cancelled") and not single("Activated", False), "Expected unfunded cancellation.")
+        budget = 0
     activation, opening = single("Activated", False), single("OpeningFixed", False)
     close, cancel = single("PeriodClosed", False), single("Cancelled", False)
     require(bool(activation) == bool(opening), "Incomplete opening observation.")
@@ -362,22 +381,37 @@ def statement(session, run_id, number, blockHash):
         custody[token.address]["vaultBeforeDeploymentBlock"] = initial
         net = sum(row["amount"] * ((row["recipient"] == run.v.address) - (row["sender"] == run.v.address))
                   for row in rows if row["token"] == token.address)
-        require(initial + net == custody[token.address]["vault"], "Unexplained vault balance outside product movements.")
+        if funding:
+            require(initial + net == custody[token.address]["vault"], "Unexplained vault balance outside product movements.")
+        else:
+            # No funded rights exist. Report holdings acquired outside product movements, including pre-creation balances.
+            custody[token.address]["outsideProductNet"] = {}
+            for role, account in (("vault",run.v.address),("escrow",run.esc.address)):
+                moved = sum(row["amount"] * ((row["recipient"] == account) - (row["sender"] == account))
+                            for row in rows if row["token"] == token.address)
+                outside = custody[token.address][role] - moved
+                require(outside >= 0, "Unexplained custody debit.")
+                custody[token.address]["outsideProductNet"][role] = outside
+            if token.address == run.b.address:
+                derived["escrowB"] += custody[token.address]["outsideProductNet"]["escrow"]
     for key in derived:
         require(derived[key] == observed[key], f"Reconciliation mismatch for {key}.")
     require(eth.get_block(number).hash == last.hash, "As-of hash changed during reconstruction.")
-    return wire({"schema": "unison.c1.statement.v1", "runId": run_id, "chainId": m["chainId"],
+    return wire({**({"creation": creation} if creation else {}),
+                 "schema": "unison.c1.statement.v2" if creation else "unison.c1.statement.v1", "runId": run_id, "chainId": m["chainId"],
                  "buildId": m["buildId"], "endpoint": m["endpoint"], "addresses": m["addresses"],
-                 "coverage": {"deployment": header(blocks[first]), "fundedAnchor": header(blocks[anchor]),
+                 "coverage": {"deployment": header(blocks[first]), "fundedAnchor": header(blocks[funding["block"]]) if funding else None,
                               "asOf": header(last), "blocks": [header(b) for b in blocks.values()]},
                  "tokens": tokens, "custodyAtAsOf": custody,
                  "terms": terms, "termsHash": terms_hash, "events": events, "intervals": intervals,
                  "closeEventEmitted": bool(close), "movements": rows, "calculation": "floor(funded * q / originalDuration)",
                  "derived": derived, "contractReads": observed, "reconciliation": "matched",
                  "knownFailedReceipts": failed,
-                 "provenance": "Owned Anvil IPC, pinned compiled product ABIs, ordered product logs cross-checked against mined receipts. Failed call explanations come from the local demo journal and its receipt trace.",
+                 "provenance": ("Operator RPC, pinned compiled contracts, canonical product receipts and historical custody. Direct failed manager claims use receipt traces." if creation else
+                                "Owned Anvil IPC, pinned compiled product ABIs, ordered product logs cross-checked against mined receipts. Failed call explanations come from the local demo journal and its receipt trace."),
                  "limitations": ["One local node supplies blocks, receipts, logs and historical state. Agreement between these sources cannot prove provider completeness.",
                                  "Mock tokens emit no Transfer events. Transfer amounts use product events and sender/recipient balance changes in single-transaction blocks.",
                                  "Checkpoint events emit qualification and observations, without a full historical failure bitmask.",
-                                 "Failure coverage is limited to recorded demo actions. Reverted calls produce no retained product logs.",
+                                 ("Direct failed manager claims require a receipt trace. Other attempts have limited coverage." if creation else
+                                  "Failure coverage is limited to recorded demo actions. Reverted calls produce no retained product logs."),
                                  "Service measures position conditions. M6 measured matching liquidity under the bounded retainer; buyer economics remain open."]})

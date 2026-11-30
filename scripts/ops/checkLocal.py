@@ -74,6 +74,16 @@ def exerciseLocal(port, directory, w):
         require("result" in response and response["result"] is not False, "local control failed")
         return response["result"]
 
+    # Pin the owned miner's clock. Host load between CLI calls must not age a valid fixture observation.
+    localControl("anvil_setBlockTimestampInterval", [1])
+
+    # Choose an exact future block on this verified run even when snapshots restore an earlier timestamp.
+    def advance(seconds):
+        stamp = w.eth.get_block("latest").timestamp + seconds
+        localControl("evm_setNextBlockTimestamp", [stamp])
+        localControl("evm_mine", [])
+        require(w.eth.get_block("latest").timestamp == stamp, "fixture clock did not advance to requested time")
+
     draft = read("currentTerms")
     require(draft["agreementId"] == env["RUN_ID"] and draft["treasuryRecipient"] == manifest["treasury"],
             "terms inspection returned a different agreement")
@@ -97,6 +107,16 @@ def exerciseLocal(port, directory, w):
     act("withdrawIdle")
     require(read("refunded", "escrow") == "100000000", "funded cancellation")
     localControl("evm_revert", [funded])
+    # The publisher stamps the parent head. Reproduce a delayed inclusion with a fresh, complete parity input.
+    timing = localControl("evm_snapshot", [])
+    parent = w.eth.get_block("latest").timestamp
+    localControl("evm_setNextBlockTimestamp", [parent + 61])
+    act("publishOpening")
+    observed = read("observation", "adapter")
+    require(observed["complete"] and int(observed["answer"]) == 100_000_000 and int(observed["updatedAt"]) == parent
+            and w.eth.get_block("latest").timestamp == parent + 61, "failed to isolate reference age")
+    make("read", TARGET="vault", FUNCTION="previewOpeningReference", expectFailure="0xcea61d22")
+    localControl("evm_revert", [timing])
     act("publishOpening")
     read("previewOpeningReference")
     read("preflightActivation", args=[env["TERMS"]])
@@ -105,8 +125,7 @@ def exerciseLocal(port, directory, w):
     require(qualification["qualified"] is True and qualification["failures"] == "0", "installed seed did not qualify")
     require(read("positionPoolId") == read("poolId", "hook"), "vault and hook identify different pools")
     active = localControl("evm_snapshot", [])
-    localControl("evm_increaseTime", [301])
-    localControl("evm_mine", [])
+    advance(301)
     act("finalizeExpiry", "manager")
     require(read("effectiveStop") == read("scheduledEnd"), "expiry clipping")
     localControl("evm_revert", [active])
@@ -115,8 +134,7 @@ def exerciseLocal(port, directory, w):
         ("remove", 1_000_000, 120),
         ("rerange", 100_000_000_000, 180),
     ):
-        localControl("evm_increaseTime", [31])
-        localControl("evm_mine", [])
+        advance(31)
         position = read("positionId")
         bounds = dict(
             ttl=30,

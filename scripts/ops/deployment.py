@@ -138,6 +138,21 @@ def mineHook(factory, init):
     raise RuntimeError("CREATE2 search exhausted")
 
 
+# Resolve only supported artifact roles, preserving the original v1 fixture records.
+def deploymentArtifacts(m):
+    names = dict(PRODUCT)
+    if m.get("workflow") == "forge-script":
+        for role in ("token0", "token1", "adapter"):
+            names.pop(role)
+        if m["fixtureAssets"]:
+            fault = m.get("localFaultDemo", False)
+            require(not fault or m["network"] == "local", "fault injector outside local chain")
+            require(m["network"] != "mainnet", "mainnet fixture assets")
+            names.update(token0="CustodyToken" if fault else "DemoToken",
+                         token1="CustodyToken" if fault else "DemoToken", adapter="DemoReference")
+    return names
+
+
 # Verify deployment identity, immutable getters, runtime and vault/hook/escrow/quote bindings before use.
 def validateDeploymentBindings(w, c, m):
     require(
@@ -154,7 +169,7 @@ def validateDeploymentBindings(w, c, m):
     plan = m["create2"]
     require(plan["factory"] == a["factory"] and plan["address"] == a["hook"] and plan["flags"] == "0x840",
             "recorded hook plan mismatch")
-    for role, name in PRODUCT.items():
+    for role, name in deploymentArtifacts(m).items():
         verifyRuntime(w, name, a[role])
     require(Web3.to_hex(Web3.keccak(w.eth.get_code(a["core"]))) == m["coreHash"], "core identity mismatch")
     if c["network"] == "local":
@@ -192,10 +207,21 @@ def validateDeploymentBindings(w, c, m):
     )
     require(
         list(terms.bindings[:5]) == [a[x] for x in ("core", "token0", "token1", "hook", "escrow")]
-        and terms.bindings.referenceSource == terms.bindings.referenceAdapter,
+        and (m.get("workflow") == "forge-script" or terms.bindings.referenceSource == terms.bindings.referenceAdapter),
         "terms bindings differ from manifest",
     )
-    verifyRuntime(w, "MockOpeningReferenceAdapter", terms.bindings.referenceAdapter)
+    if m.get("workflow") == "forge-script":
+        if terms.revision == 2:
+            require(terms.bindings.referenceAdapter == a["adapter"]
+                    and terms.bindings.referenceSource == m["referenceSource"]
+                    and Web3.to_hex(v.termsHash().call()) == m["termsHash"], "initial reference or terms mismatch")
+        if not m["fixtureAssets"]:
+            for role in ("token0", "token1", "adapter", "source"):
+                addr = a[role] if role != "source" else m["referenceSource"]
+                require(addr == Web3.to_checksum_address(c[role]) and
+                        Web3.to_hex(Web3.keccak(w.eth.get_code(addr))) == c[role + "Hash"], "external dependency mismatch")
+    else:
+        verifyRuntime(w, "MockOpeningReferenceAdapter", terms.bindings.referenceAdapter)
     require(
         h.vault().call() == a["vault"]
         and h.poolManager().call() == a["core"]
@@ -219,9 +245,14 @@ def validateDeploymentBindings(w, c, m):
 
 
 # Verify historical CREATE inputs and the authenticated factory install against their canonical receipts.
-def verifyConstruction(w, m):
+def verifyConstruction(w, m, localSafe=False):
+    sender = m["treasury"]
+    if localSafe:
+        from safeDraft import verifySafeCreation
+        verifySafeCreation(w, m)
+        sender = m["safeLocal"]["executor"]
     addresses = m["addresses"]
-    names = dict(PRODUCT)
+    names = deploymentArtifacts(m)
     if m["network"] == "local":
         names["core"] = "PoolManager"
     require(set(names) == set(m["constructors"]), "constructor inventory mismatch")
@@ -241,7 +272,7 @@ def verifyConstruction(w, m):
             and record["creationKeccak"] == Web3.to_hex(Web3.keccak(hexstr=code)),
             "creation artifact mismatch",
         )
-        if role in ("hook", "quote"):
+        if role in ("hook", "quote") or (localSafe and role == "vault"):
             continue
         r = direct[addresses[role]]
         actual = w.eth.get_transaction_receipt(r["transactionHash"])
@@ -253,7 +284,7 @@ def verifyConstruction(w, m):
         )
         tx = w.eth.get_transaction(r["transactionHash"])
         require(
-            tx["from"] == m["treasury"]
+            tx["from"] == sender
             and tx.to is None
             and Web3.to_hex(tx.input) == code + record["arguments"][2:],
             "creator or constructor mismatch",
@@ -275,7 +306,7 @@ def verifyConstruction(w, m):
     salt = Web3.to_bytes(hexstr=m["create2"]["salt"])
     installFn = contract(w, "HookInstaller", addresses["factory"]).functions.install(salt, *args)
     require(
-        tx["from"] == m["treasury"]
+        tx["from"] == sender
         and tx.to == addresses["factory"]
         and receipt.status == 1
         and Web3.to_hex(tx.input) == installFn._encode_transaction_data(),
@@ -284,7 +315,13 @@ def verifyConstruction(w, m):
 
 
 # Deploy a draft from the treasury, then bind actual child addresses in a new unaccepted revision.
-def deployAgreement(w, c, path, mode, account=None):
+def deployAgreement(w, c, path, mode, account=None, localSafe=False):
+    if localSafe:
+        from safeDraft import createLocalSafe, createSafeVault, reviseSafeDraft
+        from safeTransaction import localInstance
+        require(not account and (mode, c["network"]) in (("local", "local"), ("fork-rehearsal", "sepolia")),
+                "Safe fixture requires owned IPC")
+        localInstance(w)
     forkOnly = mode == "fork-rehearsal" and isinstance(w.provider, IPCProvider)
     require(
         forkOnly or (c["network"] != "mainnet" and c["fixtureAssets"] is True),
@@ -303,6 +340,7 @@ def deployAgreement(w, c, path, mode, account=None):
     else:
         require(treasury in w.eth.accounts, "dry run needs a local signer or the matching keystore")
     require(not simulated or isinstance(w.provider, IPCProvider), "simulations require owned IPC")
+    sender = treasury
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # Exclusive creation refuses to overwrite completed and interrupted deployments alike.
@@ -354,7 +392,7 @@ def deployAgreement(w, c, path, mode, account=None):
             m["pending"].update(transactionHash=txHash, nonce=nonce)
             saveJournal(path, m)
 
-        receipt = sendOperation(w, c, fn, treasury, account, recordSubmission)
+        receipt = sendOperation(w, c, fn, sender, account, recordSubmission)
         m["receipts"].append({"step": label, "receipt": wire(receipt)})
         del m["pending"]
         saveJournal(path, m)
@@ -364,6 +402,11 @@ def deployAgreement(w, c, path, mode, account=None):
     def create(role, name, *args):
         builder = contract(w, name).constructor(*args)
         recordConstructor(role, name, builder)
+        if role == "vault" and localSafe:
+            address = createSafeVault(w, m["safeLocal"], submit, builder.data_in_transaction)
+            verifyRuntime(w, name, address)
+            a[role] = address
+            return address
         if role == "vault" and c["network"] != "mainnet":
             rehearseVault(w, c, treasury, m["constructors"][role]["arguments"])
         address = submit("create " + role, builder).contractAddress
@@ -382,6 +425,10 @@ def deployAgreement(w, c, path, mode, account=None):
             "creationKeccak": Web3.to_hex(Web3.keccak(hexstr=code)),
         }
 
+    if localSafe:
+        m["safeLocal"] = createLocalSafe(w, submit, sender, manager, forkOnly)
+        treasury = m["treasury"] = m["safeLocal"]["proxy"]
+        saveJournal(path, m)
     if c["network"] == "local":
         create("core", "PoolManager", treasury)
     else:
@@ -418,7 +465,11 @@ def deployAgreement(w, c, path, mode, account=None):
     submit("install hook", contract(w, "HookInstaller", a["factory"]).functions.install(salt, *args))
     a["hook"] = hook
     vault = contract(w, "AgreementVault", a["vault"])
-    submit("bind actual custody", vault.functions.revise(prefix + [hook, a["escrow"]] + refs))
+    revision = vault.functions.revise(prefix + [hook, a["escrow"]] + refs)
+    if localSafe:
+        reviseSafeDraft(w, m["safeLocal"], submit, revision)
+    else:
+        submit("bind actual custody", revision)
     key = (a["token0"], a["token1"], 3000, 60, hook)
     submit("initialize mock pair", contract(w, "PoolManager", a["core"]).functions.initialize(key, 1 << 96))
     for role, amount in (("token0", 2_000_000_000), ("token1", 2_100_000_000)):
@@ -432,7 +483,7 @@ def deployAgreement(w, c, path, mode, account=None):
     m["coreHash"] = m["runtime"]["core"]["keccak256"]
     m["termsHash"] = Web3.to_hex(vault.functions.termsHash().call())
     validateDeploymentBindings(w, c, m)
-    verifyConstruction(w, m)
+    verifyConstruction(w, m, localSafe)
     m["status"] = "complete"
     saveJournal(path, m)
     return m

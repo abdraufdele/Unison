@@ -4,7 +4,7 @@ import sys
 from types import SimpleNamespace
 from web3 import Web3
 from environment import ROOT, PRODUCT, contract, require, verifyRuntime
-from deployment import validateDeploymentBindings
+from deployment import deploymentArtifacts, validateDeploymentBindings
 
 sys.path.insert(0, str(ROOT / "scripts/viewer"))
 from statement import statement, wire
@@ -118,7 +118,11 @@ def readFunction(w, m, target, function, args):
     if target == "adapter":
         vault = contract(w, "AgreementVault", m["addresses"]["vault"])
         address = vault.functions.currentTerms().call(block_identifier=head.number).bindings.referenceAdapter
-    instance = contract(w, PRODUCT[target], address)
+    name = deploymentArtifacts(m).get(target, PRODUCT[target])
+    if m.get("workflow") == "forge-script" and target == "adapter" and address != m["addresses"]["adapter"]:
+        # Across a revision the sole guaranteed adapter getter is the C1 observation.
+        require(function == "observation", "revised adapter exposes C1 observation")
+    instance = contract(w, name, address)
     entries = [
         x
         for x in instance.abi
@@ -130,8 +134,41 @@ def readFunction(w, m, target, function, args):
     return {"block": head.number, "hash": Web3.to_hex(head.hash), "value": wire(val)}
 
 
-# Reuse the browser's receipt and interval reconciliation with the actual funded event as its anchor.
-def exportStatement(w, c, m):
+
+# Read the deployment journal's referenced creation receipt, decoded release events and constructor commitment.
+def exportCreation(w, m):
+    from web3.logs import DISCARD
+    row, = [row["receipt"] for row in m["receipts"] if row["step"] == "create vault"]
+    r = w.eth.get_transaction_receipt(row["transactionHash"])
+    tx = w.eth.get_transaction(r.transactionHash)
+    require(r.status and tx.blockHash == r.blockHash == w.eth.get_block(r.blockNumber).hash, "unconfirmed creation")
+    vault = m["addresses"]["vault"]
+    proof = dict(vault=vault, transactionHash=r.transactionHash, creator=m["treasury"])
+    if "safeLocal" in m:
+        from safeTransaction import releaseContract
+        profile = m["safeLocal"]
+        singleton = releaseContract(w, "SafeL2", profile["singleton"], r.blockNumber)
+        safe = w.eth.contract(address=profile["proxy"], abi=singleton.abi)
+        helper = releaseContract(w, "CreateCall", profile["helper"], r.blockNumber)
+        fn, args = safe.decode_function_input(tx.input)
+        inner, payload = helper.decode_function_input(args["data"])
+        require(r.to == safe.address == m["treasury"] and fn.fn_name == "execTransaction" and args["operation"] == 1
+                and args["to"] == helper.address and inner.fn_name == "performCreate" and payload["value"] == 0,
+                "unexpected nested CREATE route")
+        created, = [e for e in helper.events.ContractCreation().process_receipt(r, errors=DISCARD) if e.address == safe.address]
+        success, = [e for e in safe.events.ExecutionSuccess().process_receipt(r, errors=DISCARD) if e.address == safe.address]
+        require(created.args.newContract == vault, "wrong created vault")
+        proof.update(kind="safe-create", safe=safe.address, singleton=singleton.address, helper=helper.address,
+                     safeTxHash=success.args.txHash, creationLogIndex=created.logIndex, executionLogIndex=success.logIndex,
+                     initCodeHash=Web3.keccak(payload["deploymentData"]))
+    else:
+        require(r.contractAddress == vault and tx["from"] == m["treasury"], "wrong direct creation")
+        proof.update(kind="direct-create", initCodeHash=Web3.keccak(tx.input))
+    return proof, r
+
+
+# Preserve direct funded v1 exports. V2 separates creation identity from a possibly absent funding anchor.
+def exportStatement(w, c, m, version=None):
     a = m["addresses"]
     run = SimpleNamespace(
         w=w,
@@ -144,8 +181,12 @@ def exportStatement(w, c, m):
     head = w.eth.get_block("latest")
     require(head.number - m["anchor"]["number"] < 128, "outside the bounded statement window")
     events = run.v.events.Funded().get_logs(from_block=m["anchor"]["number"], to_block=head.number)
-    require(len(events) == 1, "expected one funded agreement")
-    event = events[0]
+    extended = version == 2 or version is None and ("safeLocal" in m or not events)
+    if extended:
+        creation, event = exportCreation(w, m)
+    else:
+        require(len(events) == 1, "expected one funded agreement")
+        event = events[0]
     manifest = dict(
         m,
         schema=1,
@@ -153,6 +194,8 @@ def exportStatement(w, c, m):
         endpoint=m["endpointId"],
         anchor={"number": event.blockNumber, "hash": Web3.to_hex(event.blockHash)},
     )
+    if extended:
+        manifest["creation"] = creation
     session = SimpleNamespace(
         run=run,
         manifest=manifest,

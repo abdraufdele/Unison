@@ -1,4 +1,4 @@
-"""Regression check for keystore submission during a simulation."""
+"""Regression checks for operator signer routing and private upstream reads."""
 
 import subprocess
 import traceback
@@ -9,6 +9,8 @@ from web3.datastructures import AttributeDict
 
 from deployment import sendOperation
 from environment import OperatorRpc
+from forkReads import forwardRead
+from safeTransaction import localInstance
 
 
 # Exercise the signed branch with a simulated receipt and inspect the subprocess environment before dispatch.
@@ -62,6 +64,23 @@ def checkTransportError():
     print("RPC transport errors omit endpoint credentials.")
 
 
+# Reject an HTTP signer before the first RPC and check that fork forwarding refuses wallet methods.
+def checkSafeRouting():
+    provider = OperatorRpc("https://rpc.invalid")
+    with patch.object(provider, "make_request") as upstream:
+        try:
+            localInstance(Web3(provider))
+        except ValueError as error:
+            assert str(error) == "expected owned Anvil IPC"
+        else:
+            raise AssertionError("Safe signer accepted HTTP")
+        for method in ("eth_signTypedData_v4", "eth_sendTransaction", "eth_sendRawTransaction"):
+            assert forwardRead(provider, {"id": 1, "method": method})["error"]["code"] == -32601
+        upstream.assert_not_called()
+    print("Safe HTTP signer and three upstream wallet methods rejected before transport.")
+
+
 if __name__ == "__main__":
     checkSimulatedSigner()
     checkTransportError()
+    checkSafeRouting()

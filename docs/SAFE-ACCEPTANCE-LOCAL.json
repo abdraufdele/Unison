@@ -1,0 +1,216 @@
+{
+  "environment": "owned disposable Anvil 31337",
+  "productRevision": "ce81d6af7c02b6b71f7181cfba1e368b65e81ee4",
+  "package": {
+    "schema": "unison.safe-accept.v1",
+    "chainId": "31337",
+    "runId": "0x4e1e01135c8dda77f9675fb494461175b81177e56d4b381a6edb96b6210fdd30",
+    "safe": "0x4CF01D40F3fbB20D3AD9486527F43f88f5B8CC75",
+    "vault": "0x373C001Bb022a6781f2fB10d72BD827412E856d7",
+    "manager": "0xBF7170bA58Bf32aa4c8E994cE6b75cB67Fbe084d",
+    "owners": [
+      "0x1F858B086b347c04a305465c969c9BCfFA93f8DE",
+      "0xC7F36b91104f4DB473DF015740e7A9698f0dCab2",
+      "0x8fB922AC9ee518FE89Fe61EeB213DCE474C52413"
+    ],
+    "threshold": "2",
+    "deploymentBlockHash": "0xdd36deff01cee3ac99c1a6b583b9bdc33cb3165a5e49fee851c691c517f01001",
+    "revision": "3",
+    "termsHash": "0xcf5c14521ab235abcc6b3df0c10e11f16ac42f2938fc04522065bfdf29d64ff4",
+    "transaction": {
+      "to": "0x373C001Bb022a6781f2fB10d72BD827412E856d7",
+      "value": "0",
+      "data": "0xe4725ba1cf5c14521ab235abcc6b3df0c10e11f16ac42f2938fc04522065bfdf29d64ff4",
+      "operation": "0",
+      "safeTxGas": "0",
+      "baseGas": "0",
+      "gasPrice": "0",
+      "gasToken": "0x0000000000000000000000000000000000000000",
+      "refundReceiver": "0x0000000000000000000000000000000000000000",
+      "nonce": "5"
+    },
+    "safeTxHash": "0x963dc4713d57c33cfc695c4eabb5f2fa88d72ec0e616ba57f55ce2a97d3e4f00",
+    "observation": {
+      "number": "20",
+      "hash": "0xc00e174f8594f5469c20fa447a42c2432921e803cc38038bf0b88af820b67e4f"
+    },
+    "action": "Record the Safe treasury's consent to AgreementVault revision 3 with terms hash 0xcf5c14521ab235abcc6b3df0c10e11f16ac42f2938fc04522065bfdf29d64ff4. Transfer 0 ETH. Approve no tokens."
+  },
+  "draftReceipts": [
+    {
+      "step": "create SafeL2",
+      "block": 1,
+      "transactionHash": "0xec4e443723a1c0c1e44dc430dab0dde9f6543e93c5c23d7171775b9a6b44007a",
+      "status": 1
+    },
+    {
+      "step": "create SafeProxyFactory",
+      "block": 2,
+      "transactionHash": "0x39cf494d3b4d7bc840520465f9d7ec7a3ff56088cae0b043ccc93a13f1a5c670",
+      "status": 1
+    },
+    {
+      "step": "create CreateCall",
+      "block": 3,
+      "transactionHash": "0x69b310209ceb91de318f948d44835261d096e8045cce21971892bbe97638de38",
+      "status": 1
+    },
+    {
+      "step": "initialize Safe",
+      "block": 4,
+      "transactionHash": "0x782821efcf88144cc6d9482b865d5423d0d1cd7ecf6787c31a74c1c9288b7bd9",
+      "status": 1
+    },
+    {
+      "step": "create core",
+      "block": 5,
+      "transactionHash": "0x048476655ce679a8618ffb9da852e469f139d1a288cfc8e523c12ea8a79b0ae9",
+      "status": 1
+    },
+    {
+      "step": "create first",
+      "block": 6,
+      "transactionHash": "0x729bb91f17bedb55bc1cb2dafc36b1959fc48c6e26f26eb6dc0103a614fc3874",
+      "status": 1
+    },
+    {
+      "step": "create second",
+      "block": 7,
+      "transactionHash": "0x6622e960b557ac85c1c1cb0ceaada397b60359822d43e78e9a0ffa42b8cb44ae",
+      "status": 1
+    },
+    {
+      "step": "create adapter",
+      "block": 8,
+      "transactionHash": "0x5322cbeb775f57792c6a60eb5bfa3395d406b566ac822d4bb0124592d514a472",
+      "status": 1
+    },
+    {
+      "step": "create factory",
+      "block": 9,
+      "transactionHash": "0x2c6b6bb8513abb10581fe416abc9a5ba0019af16bc473819b641698370a92a4b",
+      "status": 1
+    },
+    {
+      "step": "create vault",
+      "block": 10,
+      "transactionHash": "0xbec9d6747d38054170da5f26d42f16a4f5aef0191f40e1503e54f329d019000e",
+      "status": 1
+    },
+    {
+      "step": "create escrow",
+      "block": 11,
+      "transactionHash": "0x5eb62536935c9f449f612ee20a591b6a06090ad4951178a8f4a123236e3343b5",
+      "status": 1
+    },
+    {
+      "step": "install hook",
+      "block": 12,
+      "transactionHash": "0x8452366b7ae0ad6a996f501ec58f19650366b017a0b80d55525d07ce7e3d2d55",
+      "status": 1
+    },
+    {
+      "step": "bind actual custody",
+      "block": 13,
+      "transactionHash": "0xdcd11d81c9538c458ac9a9eeb39ea1be9a74422bfc0f64c788475b5aa64f16b3",
+      "status": 1
+    },
+    {
+      "step": "initialize mock pair",
+      "block": 14,
+      "transactionHash": "0xc0d23c8c55f749691d05bd0552d03374794dad6f7c6d2cf891ae391916edd2b1",
+      "status": 1
+    },
+    {
+      "step": "mint fixture token0",
+      "block": 15,
+      "transactionHash": "0x178651406d21138b475f3d06230c31729242fccc9f7f89d401a2317ae58c2732",
+      "status": 1
+    },
+    {
+      "step": "mint fixture token1",
+      "block": 16,
+      "transactionHash": "0x670740e6400ca576504558973083375106d17569c5db684918be07b3925b34cc",
+      "status": 1
+    }
+  ],
+  "controlReceipts": [
+    {
+      "case": "competing-checkpoint",
+      "hash": "0x16e9e17dfa7a4f26700af6a80adbcd2c9566171a5543a4f94f406362a9c9ee88",
+      "status": 1
+    },
+    {
+      "case": "changed-terms",
+      "hash": "0x0d58bc064bb6afde4dcf98a33652ea71f66a42ab6f193c83fcf4a01a92b02b07",
+      "status": 1
+    },
+    {
+      "case": "outer-revert",
+      "hash": "0xe9b9d738178a3a7af488b554aa5c79f4981426825694d5641e79ff43e395cdfc",
+      "status": 0
+    },
+    {
+      "case": "inner-failure",
+      "hash": "0xc9290441ce5c3825a07239519fe27f3f4a13ad95607a969e4dd83268b3e8b747",
+      "status": 1
+    }
+  ],
+  "outerRevert": {
+    "outcome": "outer-revert",
+    "safeTxHash": "0xd4ddbc1a41350874050175d9d677115990b1e0054ca67954c47229fa6018423e",
+    "outerHash": "0xe9b9d738178a3a7af488b554aa5c79f4981426825694d5641e79ff43e395cdfc",
+    "executorNonce": "18",
+    "safeNonceBefore": "4",
+    "safeNonceAfter": "4",
+    "block": 19,
+    "blockHash": "0x8ee7e0babd3d92e0031f079ff93045da5a05db20b214fd048379deec63a1b32c",
+    "treasuryAcceptedRevision": "0"
+  },
+  "innerFailure": {
+    "outcome": "inner-failure",
+    "safeTxHash": "0x1484b8c418cf65773eda027222212b10d877241f8ddf1f722f9bade6ad03596e",
+    "outerHash": "0xc9290441ce5c3825a07239519fe27f3f4a13ad95607a969e4dd83268b3e8b747",
+    "executorNonce": "19",
+    "safeNonceBefore": "4",
+    "safeNonceAfter": "5",
+    "block": 20,
+    "blockHash": "0xc00e174f8594f5469c20fa447a42c2432921e803cc38038bf0b88af820b67e4f",
+    "treasuryAcceptedRevision": "0"
+  },
+  "acceptance": {
+    "outcome": "success",
+    "safeTxHash": "0x963dc4713d57c33cfc695c4eabb5f2fa88d72ec0e616ba57f55ce2a97d3e4f00",
+    "outerHash": "0x242f6d64fd1a7013bf26c5e557a299dd6cf128d72a77ff266005138ea3557368",
+    "executorNonce": "20",
+    "safeNonceBefore": "5",
+    "safeNonceAfter": "6",
+    "block": 21,
+    "blockHash": "0xd3e91c0f9ad2424a01ec304581e32aec7369951589ec531d5896a1076cc9feb1",
+    "treasuryAcceptedRevision": "3",
+    "status": 1,
+    "executor": "0xdefD107D5181c6C9D109314AC985A5CD9597bE35",
+    "outcomeAndConsentLogs": [
+      {
+        "address": "0x373C001Bb022a6781f2fB10d72BD827412E856d7",
+        "logIndex": 1,
+        "topics": [
+          "0xdec1603a8344ca16e5b4b773080bc93a6bab9b6f05b9797fd791b74eb5652674",
+          "0x0000000000000000000000000000000000000000000000000000000000000003",
+          "0xcf5c14521ab235abcc6b3df0c10e11f16ac42f2938fc04522065bfdf29d64ff4",
+          "0x0000000000000000000000004cf01d40f3fbb20d3ad9486527f43f88f5b8cc75"
+        ],
+        "data": "0x"
+      },
+      {
+        "address": "0x4CF01D40F3fbB20D3AD9486527F43f88f5B8CC75",
+        "logIndex": 2,
+        "topics": [
+          "0x442e715f626346e8c54381002da614f62bee8d27386535b2521ec8540898556e",
+          "0x963dc4713d57c33cfc695c4eabb5f2fa88d72ec0e616ba57f55ce2a97d3e4f00"
+        ],
+        "data": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    ]
+  }
+}
