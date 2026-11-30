@@ -205,3 +205,12 @@ safe-rehearse-closeout: ## Safe | Exercise all local closeout scenarios, or one 
 export SCENARIO
 safe-fork-sepolia: ## Safe | Rehearse on the pinned owned Sepolia fork; optionally select one closeout SCENARIO.
 	$(PY) -u scripts/ops/checkSafeAccept.py --sepolia-fork "$$SCENARIO"
+
+.PHONY: trade-preview check-trade-preview
+BLOCK ?= latest
+MOVEMENT_BPS ?= 100
+export BLOCK MOVEMENT_BPS INPUT0 INPUT1
+trade-preview: ## Interaction | Read isolated position depth at BLOCK for MOVEMENT_BPS, optionally capped by INPUT0 and INPUT1 base units.
+	$(PY) scripts/ops/tradePreview.py --network "$$NETWORK" --config "$$CONFIG" --manifest "$$MANIFEST" --block "$$BLOCK" --movement-bps "$$MOVEMENT_BPS" $${IPC:+--ipc "$$IPC"} $${INPUT0:+--input0 "$$INPUT0"} $${INPUT1:+--input1 "$$INPUT1"}
+check-trade-preview: ## Checks | Compare the read-only trade preview with pinned core on an owned local chain.
+	$(PY) scripts/ops/checkTradePreview.py

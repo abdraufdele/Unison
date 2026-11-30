@@ -503,3 +503,11 @@ Continued from `342cac6` at block 68,880,930. The interrupted fork retained its 
 `make safe-fork-sepolia` exited 0 with 194 CLI calls across funding, opening and five closeout branches. The independent early CLI rehearsal used the existing Foundry manager script and a typed Cast trader order, then reconciled the same 60,000,000 B earned and 40,000,000 B refunded at +180 seconds. The blocked manager claim preserved a 20,000,000 B reserve through principal exit and refund. A blocked treasury refund also allowed principal withdrawal. The separate early run (82 overlapping CLI cases), unforked draft (21), unforked expiry (58), routing, artifact and viewer checks exited 0. Raw journals and signatures stay in ignored local directories.
 
 Next implement the read-only trade-sized liquidity preview and compare both directions with core at a pinned block. Customer acceptance, buyer economics, independent reproduction/review and public execution remain pending.
+
+### Read-only trade-sized position preview
+
+Continued from `2bb8cb3`. `make trade-preview` reports both directions for the verified vault position at one block, using an integer marginal-price movement limit and optional gross input caps. At fixture parity, 100 B gross bought 99.600698 A. A 100-bps movement limit admitted 505.297419 A downward or 500.256983 B upward. Physical depth and service qualification are reported independently.
+
+`make check-trade-preview` exited 0. Ten directional swaps on pinned local v4-core matched gross input, fee, net input, output and ending Q96 price exactly. Doubling active pool liquidity through an unrelated owner in a companion pool left both isolated estimates unchanged. Historical replay, retired positions, failure reasons, rounding and extreme limits passed. A deliberately rounded-down fee failed the numeric regression. Product artifacts and generated viewer bindings passed their existing checks. [Command and wire schema](docs/FOUNDRY-OPERATIONS.md#read-only-trade-sized-position-preview) · [Fixture identities and measured amounts](docs/DEVELOPMENT-EVIDENCE.md#isolated-position-trade-preview)
+
+Next implement the independent invoice verifier. Customer acceptance, buyer economics, independent review and public execution remain pending.
