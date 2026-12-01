@@ -14,9 +14,9 @@ cachedHook = lru_cache(maxsize=16)(mineHook)
 
 
 # Reuse only authenticated infrastructure. Each agreement receives its own vault, escrow, hook and pool.
-def newAgreement(w, seed, treasury, manager):
+def newAgreement(w, seed, treasury, manager, profile=None):
     treasury, manager = map(Web3.to_checksum_address, (treasury, manager))
-    profile = seed.get("safeLocal")
+    profile = profile if profile is not None else seed.get("safeLocal")
     require(int(treasury, 16) and int(manager, 16) and manager != treasury and not w.eth.get_code(manager),
             "Choose a distinct manager wallet.")
     useSafe = profile and treasury == profile["proxy"]

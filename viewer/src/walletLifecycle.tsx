@@ -13,7 +13,7 @@ type Fields = { parameters?: { inventory0: string; inventory1: string; budget: s
   transaction?: { nonce: string; to: Address; value: string; data: Hex; operation: string; safeTxGas: string; baseGas: string; gasPrice: string; gasToken: Address; refundReceiver: Address }; effects?: Record<string, unknown> }
 type Proposal = { id: string; fields: Fields; signatures: Record<Address, Hex> }
 type Entry = { kind: string; result: string; outer?: string; hash?: string; block?: number }
-type Session = { context: Hex; instance: string; anchor: { number: number; hash: string }; profile: Profile; actions: string[]; nextActor: string;
+type Session = { canOpenSeed: boolean; context: Hex; instance: string; anchor: { number: number; hash: string }; profile: Profile; actions: string[]; nextActor: string;
   m: Evidence | null; review: Proposal | null; pending: boolean; history: Entry[]; block: number }
 type Intent = { ticket: string; tx: { from: Address; to?: Address; data: Hex; chainId: Hex; nonce: Hex; value: Hex } }
 class LifecycleIssue extends Error {}
@@ -195,9 +195,9 @@ export function WalletLifecycle({ provider, account }: { provider: EIP1193Provid
       <p>{useSafe ? session.profile.proxy : account}</p><label>Independent manager <input value={manager} onChange={e => setManager(e.target.value)}/></label>
       <button disabled={busy} onClick={() => void perform(async () => { await verifyWallet(rpc, account, session)
         await sessionRequest('start', { treasury: useSafe ? session.profile.proxy : account, manager }) })}>Start creation review</button>
-      <h2>Open the configured deployment</h2><label>Existing vault address <input value={vault} onChange={e => setVault(e.target.value)}/></label>
+      {session.canOpenSeed && <><h2>Open the configured deployment</h2><label>Existing vault address <input value={vault} onChange={e => setVault(e.target.value)}/></label>
       <button disabled={busy || !vault} onClick={() => void perform(async () => { await verifyWallet(rpc, account, session)
-        await sessionRequest('open', { vault }) })}>Open existing agreement</button></section>}
+        await sessionRequest('open', { vault }) })}>Open existing agreement</button></>}</section>}
     {session && m && <><section className="panel"><h2>Participants and next action</h2>
       <p>Treasury {m.treasury}</p><p>Manager {m.manager}</p>{m.safeLocal && <><p>Safe owners {m.safeLocal.owners.join(' · ')}</p><p>Executor {session.profile.executor}</p></>}
       <p>{session.nextActor}</p>{snapshot && <p>Earned B = funded budget × qualifying seconds ÷ agreed duration, rounded down in base units. Unpaid earnings remain reserved for the manager.</p>}

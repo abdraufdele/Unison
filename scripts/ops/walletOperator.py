@@ -17,6 +17,7 @@ from web3.exceptions import TransactionNotFound, Web3Exception
 from deployment import validateDeploymentBindings, verifyConstruction, wire
 from environment import ROOT, contract, require
 from lifecycle import exportStatement
+from participantRoles import participantProfile
 from safeAccept import newRecord, readRecord, uniqueFields
 from safeTransaction import executionCall, localInstance, recoverOwner
 from tradePreview import tradePreview
@@ -125,7 +126,7 @@ def persistJournal(path, state):
 
 class WalletOperator:
     # Bind the private journal to a single verified infrastructure deployment and live Anvil instance.
-    def __init__(self, ipc, seed, path):
+    def __init__(self, ipc, seed, path, participants=None):
         w = Web3(WalletReads(ipc, timeout=10))
         c = dict(rpc=ipc, chainId=31337, network="local", fixtureAssets=True)
         self.w, self.c, self.path = w, c, path
@@ -142,6 +143,11 @@ class WalletOperator:
             checkedSafe(w, seed["safeLocal"])
         self.seed = browserSeed(w, seed)
         identity = dict(instance=instance, seed=seed["runId"], endpoint=seed["endpointId"])
+        self.roles, self.profile = None, self.seed.get("safeLocal", {})
+        if participants is not None:
+            require(participants.get("status") == "ready" and self.profile, "Prepare participant infrastructure first.")
+            self.roles, self.profile = participantProfile(w, self.seed, participants, instance)
+            identity["participantSetup"] = participants["setupHash"]
         self.lock = threading.Lock()
         self.fileLock = path.with_suffix(path.suffix + ".lock").open("a")
         fcntl.flock(self.fileLock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -231,18 +237,22 @@ class WalletOperator:
         self.reconcile()
         m = state["m"]
         if command == "open":
-            require(not m and Web3.to_checksum_address(request["vault"]) == self.seed["addresses"]["vault"],
+            require(not self.roles and not m and Web3.to_checksum_address(request["vault"]) == self.seed["addresses"]["vault"],
                     "Enter the vault address of the configured deployment.")
             state["m"] = copy.deepcopy(self.seed)
         elif command == "start":
             require(not m, "A session already exists in this journal.")
             treasury = request["treasury"]
             allowed = [actor]
-            profile = self.seed.get("safeLocal", {})
+            profile = self.profile
             if actor in profile.get("owners", []):
                 allowed.append(profile["proxy"])
             require(treasury in allowed, "Connect the treasury or an owner of the configured Safe.")
-            state["m"] = newAgreement(w, self.seed, treasury, request["manager"])
+            manager = Web3.to_checksum_address(request["manager"])
+            if self.roles:
+                require(treasury in (self.roles["treasury"], profile["proxy"]) and manager == self.roles["manager"],
+                        "Select the configured participant treasury and independent manager.")
+            state["m"] = newAgreement(w, self.seed, treasury, manager, profile)
         elif command == "rejected" and state["pending"]:
             require(request["ticket"] == state["pending"]["ticket"], "Wrong pending submission.")
             require(w.eth.get_transaction_count(actor, "pending") == int(state["pending"]["tx"]["nonce"], 16)
@@ -303,8 +313,8 @@ class WalletOperator:
         m = state["m"]
         block = w.eth.get_block("latest")
         actions, nextActor = actionChoices(w, m, actor, block) if m else ([], "Choose the treasury and independent manager.")
-        p = seed.get("safeLocal", {})
-        return dict(context=self.context(), instance=state["identity"]["instance"], anchor=seed["anchor"], profile=p, actions=actions,
+        p = self.profile
+        return dict(context=self.context(), instance=state["identity"]["instance"], anchor=seed["anchor"], profile=p, actions=actions, canOpenSeed=self.roles is None,
                     nextActor=nextActor, m=m, block=block.number, review=state["review"],
                     pending=bool(state["pending"]), history=state["history"])
 
@@ -371,11 +381,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for field in ("ipc", "manifest", "journal"):
         parser.add_argument("--" + field, type=Path, required=True)
+    parser.add_argument("--participants", type=Path)
     parser.add_argument("--port", type=int, default=4174)
     args = parser.parse_args()
     os.umask(0o077)
     ipc = str(args.ipc.resolve(strict=True))
-    operator = WalletOperator(ipc, readRecord(args.manifest, 2_000_000), args.journal)
+    operator = WalletOperator(ipc, readRecord(args.manifest, 2_000_000), args.journal,
+                              readRecord(args.participants, 8192) if args.participants else None)
     with serveWallet(operator, args.port) as server:
         print(f"http://{server.authority}/wallet?lifecycle", flush=True)
         server.serve_forever()
