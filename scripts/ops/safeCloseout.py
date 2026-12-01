@@ -127,7 +127,7 @@ def verifyClose(w, m, package, receipt, before, after, success):
     require(not success or Web3.to_hex(v.functions.termsHash().call(block_identifier=n)) == package["termsHash"],
             "different agreement terms at receipt")
     if success and kind in ("cancel", "cancelAfterCutoff"):
-        caller = m["treasury"] if kind == "cancel" else m["safeLocal"]["executor"]
+        caller = m["treasury"] if kind == "cancel" else receipt["from"]
         require(old["state"] < 3 and new["state"] == 3 and events(v.events.Cancelled, receipt, v.address) ==
                 [{"revision": int(package["revision"]), "termsHash": Web3.to_bytes(hexstr=package["termsHash"]),
                   "caller": caller}], "cancellation event or state mismatch")

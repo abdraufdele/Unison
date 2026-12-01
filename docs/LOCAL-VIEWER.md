@@ -8,9 +8,50 @@ From the prepared checkout, run `make viewer-build`, then `make viewer-preview` 
 
 The reader checks the deployment block hash, creation transaction and receipt, compiled runtime identities, constructor route, pool and custody bindings, token scale and run identity. Sepolia also requires the pinned header and official PoolManager address and runtime. A Safe treasury requires the supported plain 2-of-3 configuration and pinned proxy, singleton and CreateCall code. The wallet needs RPC access to the relevant historical blocks and state. An account or network change discards the previous review.
 
-Read the displayed block number and hash alongside the terms, consent, funded principal, qualification, projected and persisted service, payment rights and recovery availability. The named treasury and manager can prepare consent. Once both accept, the treasury can review exact vault allowances and funding. The manager stays a direct caller when the treasury is a Safe. A Safe owner prepares a Safe CALL package using the current Safe nonce and a digest checked against the contract. The simulation is of the inner call. **Revalidate and download** repeats the identity, terms, role, allowance, nonce and simulation checks before exporting the unsigned review. Signing and transaction execution are the next milestone.
+Read the displayed block number and hash alongside the terms, consent, funded principal, qualification, projected and persisted service, payment rights and recovery availability. The named treasury and manager can prepare consent. Once both accept, the treasury can review exact vault allowances and funding. The manager stays a direct caller when the treasury is a Safe. A Safe owner prepares a Safe CALL package using the current Safe nonce and a digest checked against the contract. The simulation is of the inner call. **Revalidate and download** repeats the identity, terms, role, allowance, nonce and simulation checks before exporting the unsigned review. The local lifecycle entry below adds explicit signing and submission.
 
 Run `make check-wallet-browser` with the pinned local dependencies and Chromium available (set `CHROMIUM_PATH` if installed elsewhere). The harness starts its own Anvil, Vite preview and Chromium. The test provider exposes only reviewed read methods to the page. The fixture drives independent mined state changes outside the browser. Failed assertions capture the step, visible status, browser errors and a screenshot in ignored `.local/verification/wallet-browser/`. Regenerate the wallet ABI/runtime pins after intentional build changes with `python3 -B scripts/viewer/walletArtifacts.py`.
+
+## Execute a local agreement
+
+Use the prepared checkout with pinned Safe release artifacts, Forge output and the existing mock assets. Create an owner-private directory and keep the node running in its terminal.
+
+```bash
+install -d -m 700 .local/wallet-session
+make local-node IPC="$PWD/.local/wallet-session/node.ipc"
+```
+
+In another terminal, initialize the supported Safe and mock infrastructure once on that same disposable node. The seed includes the fixed principal and compensation tokens for its treasury. An ordinary treasury using the same infrastructure needs its own gas and mock token balances. The controlled browser test prepares each treasury independently.
+
+```bash
+export IPC="$PWD/.local/wallet-session/node.ipc"
+export MANIFEST="$PWD/.local/wallet-session/seed.json"
+export JOURNAL="$PWD/.local/wallet-session/agreement.json"
+make safe-draft-local
+make wallet-lifecycle
+```
+
+Open the address printed by the operator, normally [the local lifecycle workspace](http://127.0.0.1:4174/wallet?lifecycle). Configure the injected wallet for this exact Anvil node on chain 31337. It must support historical reads and `anvil_metadata`. Each participant controls their wallet independently. The adapter serves the built viewer and uses private IPC for reads, simulation and verification. The injected wallet handles signatures and sends. Keep the journal in its private directory and reuse its path to resume. Use a different journal for a different agreement.
+
+**Creation.** Choose the ordinary treasury or the configured plain 2-of-3 Safe and enter the independent manager. Review the fixed terms, pool and token addresses before the first wallet prompt. The ordinary treasury creates the vault directly. The Safe delegates the compiled constructor to the pinned CreateCall helper. The executor creates the escrow, installs the hook and initializes the mock pair. The treasury binds the actual custody addresses before either party accepts. Alternatively, open the configured completed manifest by entering its vault address.
+
+**Participation.** Switch to each party's wallet and review the exact terms hash. A treasury revision before funding clears prior consent. The treasury approves the two exact allowances and funds the vault and escrow in one contract call. Publish the disposable mock observation under **Disposable mock controls** before activation. The manager can then review position changes with explicit tick, token, liquidity and deadline limits.
+
+**Safe execution.** A proposal is shared by participants using the same local journal. Each owner checks the digest and signs independently. A detached JSON record contains `owner`, `safeTxHash` and `signature`. The adapter recovers two distinct current owners and checks the threshold, nonce, typed digest and signed-call simulation before the executor submits. The browser checks the returned outer calldata against the reviewed fields and signatures. Funding uses the tested bounded Safe gas mode. A mined outer receipt can report an inner failure and consume the Safe nonce.
+
+**Interruption and recovery.** The adapter persists the exact sender, nonce and calldata before the wallet prompt. Reload or reconnect and use **Refresh chain and journal**. A changed transaction at the same nonce is marked replaced. A mined result requires canonical inclusion and product effect checks. Ambiguous submissions remain locked. If the wallet gave no hash, the bounded search covers 256 blocks. Preserve the journal for manual reconciliation if attribution remains uncertain. Terminal liquidity exit and idle withdrawal are separate from manager payment and refund. The statement records earned and unpaid compensation alongside unearned refundable budget.
+
+Export the manifest for the wallet reader, the isolated-position preview or the v2 statement. For a statement, obtain the creation block and hash independently, then use the invoice verifier with a trusted archive provider. Exports retain the statement producer's bounded history window. Run `make check-wallet-lifecycle` to exercise controlled injected wallets on two new disposable chains. The existing `make demo` and `make check-wallet-browser` remain the demo and review-only entry points.
+
+### Operator trust boundary and hosting prerequisites
+
+The operator trusts the local OS account, its private IPC socket and journal, and the built viewer served from its loopback address. HTTP mutations require the exact listener Host, matching browser Origin and a bounded JSON command with recognized fields. A request after the initial status read carries the observed instance, deployment and agreement context. The actor address selects the review role. Authority to move assets comes from the injected wallet or two recovered Safe-owner signatures. Local programs running as the user can construct HTTP headers and access that user’s files. Keep collected owner signatures private until execution.
+
+The adapter’s IPC transport admits historical reads, tracing, gas estimation and simulation. It rejects signing, submission and node mutation, including in RPC batches. The server derives targets and calldata from compiled named actions, verified bindings, current terms and fixed custody recipients. The browser receives selected public deployment fields and canonical receipts. The API never needs a signer account, wallet key or credential-bearing RPC URL. Use one journal per agreement under a single operator. The submission lock is local to that journal. An unanswered wallet prompt with no attributable transaction requires manual reconciliation. A receipt with ambiguous sibling effects also stays unresolved.
+
+A publicly hosted lifecycle would require a reviewed alternative to private Anvil IPC, independently trusted deployment evidence and historical RPC access, a rehearsal of account and chain changes with supported extensions, and a defined way for separate participants to exchange proposals, signatures and pending transaction evidence. A hosted multi-user service would also need authenticated access and isolated durable journals. The local same-origin check assumes a trusted machine. Public execution and extension compatibility remain unverified.
+
+For the ambiguous-receipt regression, run `python3 -B -u scripts/ops/checkWalletLifecycle.py --attribution-only`. The fixture mines an acceptance and a sibling transaction touching the treasury in one block. The check reopens the journal and verifies that the original hash remains pending and another submission stays blocked.
 
 ## Start, inspect and stop
 

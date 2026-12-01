@@ -246,6 +246,9 @@ def validateDeploymentBindings(w, c, m):
 
 # Verify historical CREATE inputs and the authenticated factory install against their canonical receipts.
 def verifyConstruction(w, m, localSafe=False):
+    if m.get("creationWorkflow") == "browser-local":
+        from walletCreation import verifyBrowserConstruction
+        return verifyBrowserConstruction(w.provider, m)
     sender = m["treasury"]
     if localSafe:
         from safeDraft import verifySafeCreation

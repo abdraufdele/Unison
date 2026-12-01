@@ -6,6 +6,8 @@ import {
 } from './walletRead'
 import { actionNames, available, prepareReview, walletRole, wire, type Action } from './walletPrepare'
 
+import { WalletLifecycle } from './walletLifecycle'
+
 type Injected = EIP1193Provider
 type Notice = { state: Status; text: string }
 const titles: Record<Status, string> = {
@@ -75,7 +77,7 @@ function useWallet(provider?: Injected) {
 }
 
 /** Show the contract’s terms and financial rights at exactly one identified observation. */
-function AgreementFacts({ s, account }: { s: WalletSnapshot; account?: Address }) {
+export function AgreementFacts({ s, account }: { s: WalletSnapshot; account?: Address }) {
   const p = s.terms.parameters
   const units = (n: bigint) => formatUnits(n, 6)
   const terminal = [3, 5, 6].includes(s.phase)
@@ -196,7 +198,7 @@ export function WalletPage() {
   const [locator, setLocator] = useState<Locator>({ vault: '' })
   const wrong = wallet.chain !== undefined && wallet.chain !== networks[network]
   return <><header><div className="top"><a className="brand" href="/wallet"><i aria-hidden="true">∪</i>Unison</a>
-    <a href="/">Local demo controls</a></div></header><main className="wallet">
+    <a href="/wallet?lifecycle">Local lifecycle</a><a href="/wallet">Agreement lookup</a><a href="/">Local demo controls</a></div></header><main className="wallet">
       <div className="title"><div><div className="context">Mock-asset agreement</div><h1>Wallet workspace</h1></div>
         <button disabled={!provider || wallet.notice?.state === 'pending'} onClick={() => void wallet.connect()}>{wallet.account ? 'Reconnect wallet' : 'Connect wallet'}</button></div>
       <section className="panel"><label>Environment <select value={network} onChange={e => { setLocator({ vault: '' }); setNetwork(e.target.value as Network) }}>
@@ -205,6 +207,9 @@ export function WalletPage() {
       {wallet.notice && <WalletNotice notice={wallet.notice} />}
       {!provider ? <WalletNotice notice={{ state: 'disconnected', text: 'Open this page in a browser with an injected Ethereum wallet.' }} /> :
         wrong ? <WalletNotice notice={{ state: 'wrong-network', text: 'Switch your wallet to ' + (network === 'local' ? 'Local Anvil' : 'Unichain Sepolia') + ' (' + networks[network] + ').' }} /> :
+          new URLSearchParams(location.search).has('lifecycle') ? (provider && wallet.account && wallet.chain === 31337 ?
+            <WalletLifecycle key={wallet.epoch} provider={provider} account={wallet.account}/> :
+            <p>Connect an ordinary treasury, manager or Safe participant on the configured local chain.</p>) :
           wallet.chain !== undefined && <Workspace key={[wallet.epoch, network].join('/')} provider={provider} account={wallet.account} network={network} locator={locator} onLocator={setLocator} />}
     </main></>
 }

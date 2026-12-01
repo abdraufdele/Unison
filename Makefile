@@ -229,3 +229,10 @@ check-combined: ## Checks | Measure matched Safe and EOA journeys with pinned pr
 check-wallet-browser: viewer-build ## Viewer | Check injected-wallet review against fresh ordinary and Safe C1 deployments.
 	$(PY) scripts/viewer/walletArtifacts.py --check
 	$(PY) -u scripts/ops/checkWalletBrowser.py
+
+.PHONY: wallet-lifecycle check-wallet-lifecycle
+export JOURNAL
+wallet-lifecycle: viewer-build ## Viewer | Serve the local wallet lifecycle using IPC, MANIFEST and JOURNAL.
+	$(PY) -u scripts/ops/walletOperator.py --ipc "$$IPC" --manifest "$$MANIFEST" --journal "$$JOURNAL"
+check-wallet-lifecycle: viewer-build ## Viewer | Exercise signed EOA and Safe journeys on disposable contracts.
+	$(PY) -u scripts/ops/checkWalletLifecycle.py
