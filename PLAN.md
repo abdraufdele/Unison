@@ -583,3 +583,7 @@ Verified the active development checkout against `9a7fbc171193e26fa51c91ce69d50d
 Published the checked rehearsal tooling at `e83c535b6e1d284fefd5d40ae66ebd5213dc21ee` and verified that exact hash on live origin/development. This follow-up supplies the facilitator commands, participant guide, evidence checklist and readiness record. The private session directory and local handoff stay outside Git.
 
 Next, a facilitator and independently operating participants run both journals on one machine using actual extensions. Record build and wallet versions, creation anchors, Safe digests, receipt outcomes, settlement rights, verification reports and usability observations in the ignored private session directory. Extension compatibility, independent human reproduction, customer demand and public Sepolia execution remain pending. [Local trust model and hosting prerequisites](docs/LOCAL-VIEWER.md#operator-trust-boundary-and-hosting-prerequisites)
+
+## Frontend wallet decision — 1 December 2026
+
+User selected RainbowKit + Wagmi + Viem for Prompt 9. Implement the pink themed wallet dialog and connector integration according to [docs/FRONTEND-WALLET.md](docs/FRONTEND-WALLET.md). This records a requirement only; installation and integration acceptance remain pending. Frontend design may proceed alongside pending human rehearsal. Preserve the local operator trust boundary and all tested transaction/recovery behavior.
