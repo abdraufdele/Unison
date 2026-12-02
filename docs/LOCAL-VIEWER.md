@@ -62,7 +62,15 @@ make foundry-preflight-sepolia foundry-simulate-sepolia
 
 Simulation does not supply a mined manifest. Starting a real session requires an independently authenticated completed deployment from a separately authorized testnet release. Check its vault and anchor hash against canonical chain data. The coordinator accepts the Forge mock seed or a completed Sepolia browser agreement. It rejects fork/simulation records, fault tokens, foreign cores and unrecognized creation routes. Set `MANIFEST` to that mined record, `VAULT` to its seed vault and `ANCHOR_HASH` to its 0x-prefixed deployment anchor. Set `UNISON_RPC_URL` on the coordinator host if the default read endpoint lacks archival state or complete `trace_transaction` support. The browser needs an independently configured Sepolia wallet RPC capable of historical reads. Keep private endpoints out of browser builds and shared files.
 
-The default Sepolia endpoint served the pinned header, runtime and hash-bound historical code. It returned HTTP 403 and JSON-RPC -32601 for both trace methods in the read-only probe. Ordinary reads, simulations and isolated single-transaction receipts do not need sibling traces. Attributing changes across a multi-transaction block needs complete, transaction- and block-bound sibling traces. Confirming a failed manager claim's exact revert data needs the historical top-level call trace. When evidence is missing, the coordinator retains the pending hash and locks resubmission. The independent verifier reports incomplete evidence. Unsupported scan windows are reported separately. Use the archive probe below to check a candidate provider before planning a release. One successful probe only covers its sampled block.
+#### Sepolia trace capabilities
+
+| Operation | Required evidence |
+| --- | --- |
+| Nine-transaction direct Forge seed | Standard RPC for simulation, submission, canonical receipts, exact inputs, code and contract state. The seed reconstruction path uses neither trace method. |
+| Browser reconciliation and invoice custody or Safe nonce attribution | Check canonical inclusion. If the block contains siblings, the existing verifier needs complete `trace_transaction` call trees for those siblings, bound to their transaction and block hashes. Missing or overlapping evidence keeps the outcome incomplete and a pending submission locked. |
+| Invoice explanation of a mined direct manager claim failure or a supported journaled revocation failure | `debug_traceTransaction` with top-level `callTracer` supplies the exact historical revert data. A reverted receipt establishes failure on its own. The specific explanation requires the trace. |
+
+For a case needing traces, select a provider that confirms the relevant method **and historical coverage on chain 1301**. Configure `UNISON_RPC_URL` privately on the coordinator, or `UNISON_INVOICE_RPC` for independent invoice verification. Keep the same chain, canonical anchors and pending journal. A top-level debug trace omits the nested calls needed for sibling attribution. The current verifier has no alternate sibling trace format. Run `python3 -B scripts/ops/checkWalletArchive.py` once after changing provider access to profile its capabilities. Exit 2 reports an unavailable sample capability. A passing sample does not establish completeness for another transaction.
 
 **Start the HTTPS session.** Provision DNS, a trusted certificate and a reverse proxy for the dedicated hostname. Give the coordinator user and proxy worker a shared private Unix group. Create a setgid runtime directory (mode 2750, owned by the coordinator and shared group) at `/run/unison/session`. The coordinator creates its socket with mode 0660. Keep the journal on persistent storage private to its service account. Install the example in Nginx’s HTTP context, substituting the session hostname and certificate, key, socket and password-file paths. One backend process holds the exclusive journal lock. [Tested Nginx template](../config/hosting/sepolia.nginx.conf)
 
@@ -71,7 +79,6 @@ Create the Basic-auth file with one login per participating EOA, using the full 
 Set `ORIGIN` to the exact HTTPS origin, `TREASURY` to the intended EOA or Safe and `MANAGER` to the independent manager. The organizer supplies the verified seed vault and anchor separately from the manifest. For a Safe append `--safe "$TREASURY" --executor "$EXECUTOR"` to the final command.
 
 ```bash
-python3 -B scripts/ops/checkWalletArchive.py
 make viewer-build
 python3 -B -u scripts/ops/walletOperator.py --sepolia --manifest "$MANIFEST" \
   --vault "$VAULT" --anchor-hash "$ANCHOR_HASH" --journal "$SESSION/agreement.json" \
