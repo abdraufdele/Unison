@@ -6,8 +6,8 @@ import rlp
 from web3 import Web3
 
 from deployment import mineHook, signingEndpoint, validateDeploymentBindings, wire
-from environment import PRODUCT, contract, require, verifyRuntime
-from safeTransaction import events, executionCall, releaseContract, safeContract, safeOutcome, transaction, verifiedDigest
+from environment import checkNetwork, PRODUCT, contract, require, verifyRuntime
+from safeTransaction import sepoliaPin, events, executionCall, releaseContract, safeContract, safeOutcome, transaction, verifiedDigest
 
 STEPS = ("create vault", "create escrow", "install hook", "bind actual custody", "initialize mock pair")
 cachedHook = lru_cache(maxsize=16)(mineHook)
@@ -27,6 +27,9 @@ def newAgreement(w, seed, treasury, manager, profile=None):
     manifest.update(treasury=treasury, manager=manager, runId=Web3.to_hex(secrets.token_bytes(32)),
                     status="building", receipts=[], creationWorkflow="browser-local", infrastructureAnchor=seed["anchor"],
                     addresses={k: seed["addresses"][k] for k in ("core", "factory", "adapter", "token0", "token1")})
+    public = seed["network"] == "sepolia"
+    if public:
+        manifest.update(creationWorkflow="browser-sepolia", fixtureAssets=True, referenceSource=manifest["addresses"]["adapter"])
     original = seed.get("infrastructureReceipts")
     if original:
         require(seed["addresses"]["adapter"] == w.eth.get_transaction_receipt(original["adapter"]).contractAddress,
@@ -35,7 +38,7 @@ def newAgreement(w, seed, treasury, manager, profile=None):
     else:
         manifest["infrastructureReceipts"] = {
             role: next(row["receipt"]["transactionHash"] for row in seed["receipts"] if row["receipt"]["contractAddress"] == address)
-            for role, address in manifest["addresses"].items()
+            for role, address in manifest["addresses"].items() if role != "core" or not public
         }
     if useSafe:
         manifest["safeLocal"] = profile
@@ -113,21 +116,32 @@ def finishCreation(w, c, m, kind, receipt):
 # Independently reconstruct the five browser creation transactions against their canonical parent blocks.
 def verifyBrowserConstruction(provider, m):
     w = Web3(provider)
-    require(m["network"] == m["mode"] == "local" and w.eth.chain_id == m["chainId"] == 31337
+    public = m.get("creationWorkflow") == "browser-sepolia"
+    if public:
+        c = dict(sepoliaPin(), portableEvidence=True)
+        checkNetwork(w, c)
+        require(m["network"] == "sepolia" and m["mode"] == "broadcast" and m["fixtureAssets"] is True, "Wrong public evidence.")
+    else:
+        c = dict(network="local", chainId=31337, rpc=signingEndpoint(w))
+        require(m["network"] == m["mode"] == "local", "Wrong local evidence.")
+    require(w.eth.chain_id == m["chainId"] == c["chainId"]
             and m["status"] == "complete" and [row["step"] for row in m["receipts"]] == list(STEPS),
             "Incomplete local browser creation evidence.")
-    c = dict(network="local", chainId=31337, rpc=signingEndpoint(w))
     seed = m["infrastructureAnchor"]
     require(w.eth.get_block(seed["number"]).hash.hex() == seed["hash"], "Infrastructure anchor mismatch.")
     roles = ("core", "factory", "adapter", "token0", "token1")
     # Derive shared infrastructure from original CREATE receipts, including the original reference at binding.
     a = {}
     for role in roles:
+        if public and role == "core":
+            a[role] = Web3.to_checksum_address(c["core"])
+            continue
         r = w.eth.get_transaction_receipt(m["infrastructureReceipts"][role])
         require(r.status and w.eth.get_block(r.blockNumber).hash == r.blockHash and r.blockNumber <= seed["number"],
                 "Shared infrastructure creation was not confirmed.")
         address = r.contractAddress
-        verifyRuntime(w, "PoolManager" if role == "core" else PRODUCT[role], address)
+        name = {"adapter": "DemoReference", "token0": "DemoToken", "token1": "DemoToken"}.get(role) if public else None
+        verifyRuntime(w, name or ("PoolManager" if role == "core" else PRODUCT[role]), address)
         require(role == "adapter" or address == m["addresses"][role], "Shared infrastructure address differs.")
         a[role] = address
     built = dict(m, receipts=[], status="building", addresses=a)

@@ -53,7 +53,18 @@ def tradePreview(provider, config, manifest, blockId, bps, input0=None, input1=N
         require(isinstance(provider, IPCProvider) and pin == {k: config[k] for k in ("block", "blockHash", "coreHash")}
                 and w.eth.get_block(pin["block"]).hash == Web3.to_bytes(hexstr=pin["blockHash"]), "fork pin mismatch")
     if "safeLocal" in manifest:
-        require(localInstance(w) == manifest["safeLocal"]["instance"], "wrong Safe rehearsal instance")
+        profile = manifest["safeLocal"]
+        if config["network"] == "sepolia" and manifest["mode"] == "broadcast":
+            from safeTransaction import INFRASTRUCTURE
+            from walletActions import checkedSafe
+            from walletCreation import verifyBrowserConstruction
+            require(manifest.get("creationWorkflow") == "browser-sepolia" and profile["proxy"] == manifest["treasury"]
+                    and all(profile[role] == canonical for role, _, canonical in INFRASTRUCTURE),
+                    "unexpected public Safe deployment")
+            verifyBrowserConstruction(provider, manifest)
+            checkedSafe(w, profile)
+        else:
+            require(localInstance(w) == profile["instance"], "wrong Safe rehearsal instance")
     validateDeploymentBindings(w, config, manifest)
     a = manifest["addresses"]
     vault = contract(w, "AgreementVault", a["vault"]).functions

@@ -66,7 +66,10 @@ def actionChoices(w, m, actor, block):
                     actions.append("fund")
             if phase == 2 and treasury:
                 actions.append("activate")
-            if phase == 2 and executor:
+            publisher = executor
+            if m["network"] == "sepolia" and phase == 2:
+                publisher = actor == contract(w, "DemoReference", m["addresses"]["adapter"]).functions.publisher().call(block_identifier=block.number)
+            if phase == 2 and publisher:
                 actions.append("publishOpening")
         else:
             actions.append("cancelAfterCutoff")
@@ -106,13 +109,15 @@ def actionChoices(w, m, actor, block):
 
 
 # Simulate the specific call and bind all material review fields to the current chain, role, terms and nonce.
-def proposalAt(w, c, seed, m, kind, actor, inputs):
+def proposalAt(w, c, seed, m, kind, actor, inputs, reviewedTime=None):
+    w = Web3(w.provider)
     block = w.eth.get_block("latest")
+    w.eth.default_block = block.number
     actions, _ = actionChoices(w, m, actor, block)
     require(kind in actions, "This action is unavailable for the connected wallet or current revision.")
     p, a = m.get("safeLocal", {}), m["addresses"]
     sender = actor
-    protected = actor in p.get("owners", []) and kind not in DIRECT
+    protected = actor in p.get("owners", []) and kind not in (*DIRECT, "publishOpening")
     if protected:
         sender = m["treasury"]
     meta = dict(chainId=w.eth.chain_id, runId=m["runId"], treasury=m["treasury"], manager=m["manager"],
@@ -146,13 +151,20 @@ def proposalAt(w, c, seed, m, kind, actor, inputs):
         elif kind in CLOSEOUT:
             fn, description, effects = closeAction(w, m, kind, block, terms)
             meta.update(description=description.replace("Safe", "treasury"), effects=effects)
+        elif kind == "publishOpening" and c["network"] == "sepolia":
+            adapter = contract(w, "DemoReference", a["adapter"])
+            require(actor == adapter.functions.publisher().call(), "Connect the configured reference publisher.")
+            fn = adapter.functions.refresh()
+            meta.update(description="Refresh the manual 1 B per A observation at inclusion time.", publisher=actor,
+                        maxAge=terms.parameters.maxReferenceAge)
         else:
             role = "manager" if actor == m["manager"] else "treasury"
             position = Web3.to_hex(v.positionId().call())
-            fn, _ = prepareAction(w, c, m, kind, role, digest, position, inputs)
+            fn, _ = prepareAction(w, c, m, kind, role, digest, position, inputs, reviewedTime)
             meta.update(position=position, parameters=wire(terms.parameters), inputs=inputs, description=kind)
             if kind in ADJUST:
-                meta.update(validFrom=block.timestamp, deadline=block.timestamp + inputs["ttl"])
+                start = block.timestamp if reviewedTime is None else reviewedTime
+                meta.update(validFrom=start, deadline=start + inputs["ttl"])
     create = hasattr(fn, "data_in_transaction")
     data = fn.data_in_transaction if create else fn._encode_transaction_data()
     tx = dict(data=data, value="0x0")
@@ -176,7 +188,7 @@ def proposalAt(w, c, seed, m, kind, actor, inputs):
         sender = p["executor"]
     else:
         meta["direct"] = tx
-    require(w.eth.get_block("latest").hash == block.hash, "Chain advanced during preparation. Refresh and review again.")
+    require(w.eth.get_block(block.number).hash == block.hash, "Observation changed during preparation.")
     meta.update(sender=sender, nonce=w.eth.get_transaction_count(sender, "pending"))
     return meta
 
@@ -254,6 +266,9 @@ def confirmEffects(w, c, m, review, receipt):
                     and v.functions.lastAdjustment().call(block_identifier=n) == block.timestamp, "Position change unverified.")
         elif kind == "publishOpening":
             ref = contract(w, "MockOpeningReferenceAdapter", m["addresses"]["adapter"])
-            require(ref.functions.observation().call(block_identifier=n)[6] == 100_000_000, "Opening publication failed.")
+            obs = ref.functions.observation().call(block_identifier=n)
+            require(obs[6] == 100_000_000 and (c["network"] != "sepolia" or
+                    list(obs) == [ref.address, m["addresses"]["token0"], m["addresses"]["token1"], 6, 6, 8,
+                                  100_000_000, block.timestamp, True]), "Opening publication failed.")
     require(w.eth.get_block(n).hash == block.hash, "Receipt block changed.")
     return "confirmed" if outcome == "success" else outcome

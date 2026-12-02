@@ -223,7 +223,9 @@ def reconstructMoney(cs, t, events, intervals, clock, headers, receipts, routed,
                 transfer(name, asset, sender, recipient, abs(net), vaultPrincipalDelta=p, vaultFeeDelta=f)
         else:
             continue
-        need(len(headers[n].transactions) == 1 and (receipts[event["transactionHash"]].to in (vault, escrow)
+        from safeAccept import isolateMovement
+        isolateMovement(cs["vault"].w3, t, headers[n], receipts[event["transactionHash"]])
+        need((receipts[event["transactionHash"]].to in (vault, escrow)
              or event["transactionHash"] in routed),
              f"block/{n}/movements", "cannot attribute movement within this block/transaction")
 

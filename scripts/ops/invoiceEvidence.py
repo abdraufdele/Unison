@@ -7,6 +7,7 @@ from eth_utils.abi import collapse_if_tuple
 from web3 import Web3
 
 from environment import artifact, contract
+from safeTransaction import sepoliaPin
 
 BUILD = "a658d4c513c543cbca1f753c93f2180b5d6c2592af7e97a3be13e6ba0daae65b"
 ZERO = bytes(32)
@@ -56,10 +57,11 @@ def scanHistory(w, first, last, contracts, pool):
     topics = {bytes.fromhex(getattr(contracts[-1].events, name).topic[2:])
               for name in ("Initialize", "Swap", "ModifyLiquidity")}
     addresses = [c.address for c in contracts[:-1]]
+    perBlock = 64 if w.eth.chain_id == 1301 else 8
     for n in range(first, last + 1):
         b = w.eth.get_block(n)
         need(b.number == n and (n == first or b.parentHash == headers[n-1].hash), f"block/{n}", "header discontinuity")
-        need(len(b.transactions) <= 8, f"block/{n}", "receipt scan exceeds eight transactions per block")
+        need(len(b.transactions) <= perBlock, f"block/{n}", "receipt scan exceeds supported transactions per block")
         headers[n] = b
         previous = -1
         for i, txHash in enumerate(b.transactions):
@@ -121,9 +123,18 @@ def deployment(w, addr, first, last):
     names = {"hook": ("ServiceHook", b.hook), "escrow": ("CompensationEscrow", b.escrow),
              "core": ("PoolManager", b.poolManager), "token0": ("CustodyToken", b.token0),
              "token1": ("CustodyToken", b.token1), "adapter": ("MockOpeningReferenceAdapter", b.referenceAdapter)}
+    public = w.eth.chain_id == 1301
+    if public:
+        pin = sepoliaPin()
+        need(w.eth.get_block(pin["block"]).hash == Web3.to_bytes(hexstr=pin["blockHash"]) and
+             b.poolManager.lower() == pin["core"].lower() and
+             Web3.to_hex(Web3.keccak(w.eth.get_code(b.poolManager, last))) == pin["coreHash"],
+             "deployment.core", "wrong pinned Sepolia history or official core")
+        names.update(token0=("DemoToken", b.token0), token1=("DemoToken", b.token1), adapter=("DemoReference", b.referenceAdapter))
     cs = {"vault": v}
     for role, (name, address) in names.items():
-        checkCode(w, address, name, last, address if role == "core" else None)
+        if role != "core" or not public:
+            checkCode(w, address, name, last, address if role == "core" else None)
         cs[role] = contract(w, name, address)
     quote = Web3.to_checksum_address(Web3.keccak(rlp.encode([bytes.fromhex(addr[2:]), 1]))[-20:])
     checkCode(w, quote, "OpeningQuote", last)

@@ -84,11 +84,12 @@ def history(run, first, last, journal, creation=None):
     blocks, logs, failed = {}, [], []
     known = {r["hash"]: r for r in journal if not r["success"] and r["block"] <= last}
     deployed = False
+    perBlock = 64 if eth.chain_id == 1301 else 8
     for n in range(first, last + 1):
         b = eth.get_block(n)
         require(b.number == n and (n == first or b.parentHash == blocks[n-1].hash), "Block ancestry changed.")
         blocks[n] = b
-        require(len(b.transactions) <= 8, "Block exceeds the local receipt scan limit.")
+        require(len(b.transactions) <= perBlock, "Block exceeds the local receipt scan limit.")
         for index, tx in enumerate(b.transactions):
             r = eth.get_transaction_receipt(tx)
             require(r.blockHash == b.hash and r.blockNumber == n and r.transactionHash == tx
@@ -183,7 +184,12 @@ def movements(run, events, blocks, terms):
         contract = run.a if token == run.a.address else run.b
         return contract.functions.balanceOf(addr).call(block_identifier=n)
     for n, accounts in deltas.items():
-        require(len(blocks[n].transactions) == 1, "Cannot isolate transfers in a multi-transaction block.")
+        if len(blocks[n].transactions) != 1:
+            require(terms.chainId == 1301, "Cannot isolate transfers in a multi-transaction block.")
+            from safeAccept import isolateMovement
+            candidates = {event["transactionHash"] for event in events if event["block"] == n}
+            require(len(candidates) == 1, "Multiple product transactions at movement block.")
+            isolateMovement(run.w, terms, blocks[n], run.w.eth.get_transaction_receipt(candidates.pop()))
         for (token, addr), delta in accounts.items():
             require(balance(token, addr, n) - balance(token, addr, n-1) == delta,
                     f"Token balance change disagrees with movement records at block {n}.")
@@ -270,7 +276,7 @@ def statement(session, run_id, number, blockHash):
     require(Web3.to_hex(last.hash) == blockHash, "As-of block hash changed.")
     creation = m.get("creation")
     first = anchor if creation else creationBlock(run, anchor)
-    require(number-first < 128, "Incomplete coverage: maximum 128 blocks per local statement.")
+    require(number-first < (4096 if creation and m["chainId"] == 1301 else 128), "Incomplete coverage: statement block limit exceeded.")
     events, blocks, failed = history(run, first, number, session.history, creation)
     require(blocks[number].hash == last.hash and Web3.to_hex(blocks[anchor].hash) == m["anchor"]["hash"],
             "Funded or as-of block changed during receipt scan.")
@@ -409,8 +415,8 @@ def statement(session, run_id, number, blockHash):
                  "knownFailedReceipts": failed,
                  "provenance": ("Operator RPC, pinned compiled contracts, canonical product receipts and historical custody. Direct failed manager claims use receipt traces." if creation else
                                 "Owned Anvil IPC, pinned compiled product ABIs, ordered product logs cross-checked against mined receipts. Failed call explanations come from the local demo journal and its receipt trace."),
-                 "limitations": ["One local node supplies blocks, receipts, logs and historical state. Agreement between these sources cannot prove provider completeness.",
-                                 "Mock tokens emit no Transfer events. Transfer amounts use product events and sender/recipient balance changes in single-transaction blocks.",
+                 "limitations": ["One RPC supplies blocks, receipts, logs and historical state. Agreement between these sources cannot prove provider completeness.",
+                                 "Transfer amounts use product events and sender/recipient balance changes. Multi-transaction Sepolia blocks require disjoint sibling traces.",
                                  "Checkpoint events emit qualification and observations, without a full historical failure bitmask.",
                                  ("Direct failed manager claims require a receipt trace. Other attempts have limited coverage." if creation else
                                   "Failure coverage is limited to recorded demo actions. Reverted calls produce no retained product logs."),

@@ -14,7 +14,7 @@ type SafeProfile = { proxy: Address; owners: Address[]; singleton: Address; help
 export type Evidence = {
   schema: string; status: string; mode: string; network: Network; chainId: number; treasury: Address; manager: Address
   runId: Hash; termsHash: Hash; anchor: { number: number; hash: string }; workflow?: string
-  localFaultDemo?: boolean; fixtureAssets?: boolean; addresses: Record<Role, Address>
+  creationWorkflow?: string; localFaultDemo?: boolean; fixtureAssets?: boolean; addresses: Record<Role, Address>
   runtime: Record<Role, { keccak256: Hash }>; safeLocal?: SafeProfile
   create2: { factory: Address; address: Address; salt: Hash; initHash: Hash; flags: string }
   receipts: { step: string; receipt: { contractAddress: string | null; transactionHash: Hash; blockHash: Hash } }[]
@@ -139,11 +139,11 @@ export async function walletSnapshot(client: PublicClient, m: Evidence) {
   const a = m.addresses
   const anchor = await client.getBlock({ blockNumber: BigInt(m.anchor.number) })
   check(anchor.hash === '0x' + m.anchor.hash && block.number >= anchor.number, 'Deployment anchor changed. Check for a reset or a different node.')
-  const demoAssets = m.workflow === 'forge-script' && !m.localFaultDemo
+  const demoAssets = (m.workflow === 'forge-script' || m.creationWorkflow === 'browser-sepolia') && !m.localFaultDemo
   const types = {
     vault: 'AgreementVault', hook: 'ServiceHook', escrow: 'CompensationEscrow', factory: 'HookInstaller',
     quote: 'OpeningQuote', token0: demoAssets ? 'DemoToken' : 'CustodyToken', token1: demoAssets ? 'DemoToken' : 'CustodyToken',
-    adapter: m.workflow === 'forge-script' ? 'DemoReference' : 'MockOpeningReferenceAdapter'
+    adapter: demoAssets || m.workflow === 'forge-script' ? 'DemoReference' : 'MockOpeningReferenceAdapter'
   } as const
   await Promise.all(Object.entries(types).map(([k, name]) => runtime(client, a[k as Role], name, block.number, m.runtime[k as Role].keccak256)))
   if (m.network === 'sepolia') {

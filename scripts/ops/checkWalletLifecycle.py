@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import threading
 from pathlib import Path
+from unittest.mock import patch
 from http.client import HTTPConnection
 
 from deployment import deployAgreement, signingEndpoint, verifyConstruction, validateDeploymentBindings
@@ -77,6 +78,26 @@ def checkAmbiguousReceipt(w, folder):
     receipt = w.eth.get_transaction_receipt(txHash)
     require(receipt.status and receipt.blockHash == w.eth.get_transaction_receipt(sibling).blockHash,
             "Expected both transactions in the same canonical block.")
+    originalRpc = operator.w.manager.request_blocking
+
+    # A provider can serve a successful receipt but deny the one sibling trace required to assign its effects.
+    def missingTrace(method, *args, **kwargs):
+        if method == "trace_transaction":
+            raise ConnectionError("Historical trace unavailable.")
+        return originalRpc(method, *args, **kwargs)
+
+    with patch.object(operator.w.manager, "request_blocking", side_effect=missingTrace):
+        try:
+            command("submitted", ticket=intent["ticket"], hash="0x" + txHash.hex())
+        except ValueError as error:
+            require("sibling trace unavailable" in str(error), "Wrong missing-history outcome.")
+        else:
+            raise AssertionError("Receipt verified without required sibling history.")
+        summary = operator.handle(dict(command="status", actor=actor))
+        require(summary["incomplete"] and summary["pending"] and not summary["actions"]
+                and summary["pendingHash"] == "0x" + txHash.hex(), "Missing trace did not produce a locked incomplete status.")
+    saved = json.loads(path.read_text())
+    require(saved["pending"]["hash"] == "0x" + txHash.hex() and not saved["history"], "Unknown effect was marked complete.")
     for name, args in (("submitted", dict(ticket=intent["ticket"], hash="0x" + txHash.hex())), ("intent", dict(id=review["id"]))):
         try:
             command(name, **args)

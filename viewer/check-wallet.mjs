@@ -51,6 +51,7 @@ try {
       on(event, cb) { if (!events.has(event)) events.set(event, new Set()); events.get(event).add(cb) },
       removeListener(event, cb) { events.get(event)?.delete(cb) },
       async request(request) {
+        if (request.method === 'wallet_requestPermissions') throw Object.assign(Error('Unsupported optional method'), {code: -32601})
         if (request.method === 'eth_accounts') return state.accounts
         if (request.method === 'eth_chainId') return state.chain
         if (request.method === 'eth_requestAccounts') {
@@ -99,7 +100,7 @@ try {
     await page.evaluate(([event, value]) => window.fixtureEvent(event, value), [event, value])
     await page.getByTestId('review').waitFor({ state: 'detached' })
   }
-  await status('empty')
+  await status('disconnected')
   await button('Connect wallet').click(); await status('rejected-signature')
   await button('Connect wallet').click(); await status('empty')
   const vault = page.getByLabel('Vault address'), evidence = page.getByLabel('Deployment evidence')

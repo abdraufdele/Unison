@@ -141,7 +141,7 @@ def mineHook(factory, init):
 # Resolve only supported artifact roles, preserving the original v1 fixture records.
 def deploymentArtifacts(m):
     names = dict(PRODUCT)
-    if m.get("workflow") == "forge-script":
+    if m.get("workflow") == "forge-script" or m.get("creationWorkflow") == "browser-sepolia":
         for role in ("token0", "token1", "adapter"):
             names.pop(role)
         if m["fixtureAssets"]:
@@ -159,7 +159,8 @@ def validateDeploymentBindings(w, c, m):
         m["schema"] == "unison.deployment.v1"
         and m["chainId"] == w.eth.chain_id == c["chainId"]
         and m["network"] == c["network"]
-        and m["endpointId"] == endpointId(c),
+        and (m["endpointId"] == endpointId(c) or (c.get("portableEvidence") is True
+             and c["network"] == "sepolia" and m["mode"] == "broadcast")),
         "manifest network mismatch",
     )
     require(
@@ -220,6 +221,8 @@ def validateDeploymentBindings(w, c, m):
                 addr = a[role] if role != "source" else m["referenceSource"]
                 require(addr == Web3.to_checksum_address(c[role]) and
                         Web3.to_hex(Web3.keccak(w.eth.get_code(addr))) == c[role + "Hash"], "external dependency mismatch")
+    elif m.get("creationWorkflow") == "browser-sepolia":
+        require(terms.bindings.referenceAdapter == a["adapter"] == terms.bindings.referenceSource, "wrong manual reference")
     else:
         verifyRuntime(w, "MockOpeningReferenceAdapter", terms.bindings.referenceAdapter)
     require(
@@ -246,7 +249,7 @@ def validateDeploymentBindings(w, c, m):
 
 # Verify historical CREATE inputs and the authenticated factory install against their canonical receipts.
 def verifyConstruction(w, m, localSafe=False):
-    if m.get("creationWorkflow") == "browser-local":
+    if m.get("creationWorkflow") in ("browser-local", "browser-sepolia"):
         from walletCreation import verifyBrowserConstruction
         return verifyBrowserConstruction(w.provider, m)
     sender = m["treasury"]

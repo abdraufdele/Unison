@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { formatUnits, getAddress, isAddress, type Address, type EIP1193Provider } from 'viem'
+import { formatUnits, type Address, type EIP1193Provider } from 'viem'
 import {
   networks, parseEvidence, publicReader, same, walletSnapshot, WalletIssue,
   type Network, type Status, type WalletSnapshot
 } from './walletRead'
 import { actionNames, available, prepareReview, walletRole, wire, type Action } from './walletPrepare'
 
+import { sepoliaOnly, WalletProviders, useWalletConnection } from './walletConnection'
 import { WalletLifecycle } from './walletLifecycle'
 
 type Injected = EIP1193Provider
@@ -36,44 +37,6 @@ function problem(error: unknown): Notice {
   if (typeof error === 'object' && error && 'code' in error && error.code === 4001)
     return { state: 'rejected-signature', text: 'The wallet declined the request. You can try again.' }
   return { state: 'stale-state', text: 'The selected evidence or wallet RPC could not be verified. Check the file, vault and network.' }
-}
-
-/** Listen for the wallet changing identity and invalidate in-flight requests from its previous session. */
-function useWallet(provider?: Injected) {
-  const [account, setAccount] = useState<Address>()
-  const [chain, setChain] = useState<number>()
-  const [epoch, setEpoch] = useState(0)
-  const [notice, setNotice] = useState<Notice>()
-  const serial = useRef(0)
-  /** Read authorized accounts silently or make one explicit wallet connection request. */
-  async function sync(prompt = false) {
-    if (!provider) return
-    const id = ++serial.current
-    setEpoch(id); setAccount(undefined); setChain(undefined)
-    setNotice({ state: prompt ? 'pending' : 'loading', text: prompt ? 'Confirm connection in your wallet.' : 'Reading the wallet network.' })
-    try {
-      const accounts = await provider.request({ method: prompt ? 'eth_requestAccounts' : 'eth_accounts' })
-      const network = await provider.request({ method: 'eth_chainId' })
-      if (id !== serial.current) return
-      setAccount(accounts[0] && isAddress(accounts[0]) ? getAddress(accounts[0]) : undefined)
-      setChain(Number(network)); setNotice(undefined)
-    } catch (error) { if (id === serial.current) setNotice(problem(error)) }
-  }
-  useEffect(() => {
-    if (!provider) return
-    const change = () => { void sync() }
-    const disconnect = () => {
-      setEpoch(++serial.current); setAccount(undefined); setChain(undefined)
-      setNotice({ state: 'disconnected', text: 'Reconnect the wallet to read the selected network.' })
-    }
-    provider.on('accountsChanged', change); provider.on('chainChanged', change); provider.on('disconnect', disconnect)
-    void sync()
-    return () => {
-      ++serial.current; provider.removeListener('accountsChanged', change)
-      provider.removeListener('chainChanged', change); provider.removeListener('disconnect', disconnect)
-    }
-  }, [provider])
-  return { account, chain, epoch, notice, connect: () => sync(true) }
 }
 
 /** Show the contract’s terms and financial rights at exactly one identified observation. */
@@ -191,25 +154,32 @@ function Workspace({ provider, account, network, locator, onLocator }: {
 }
 
 /** Open the participant workspace independently from the disposable demo control service. */
-export function WalletPage() {
-  const provider = (window as Window & { ethereum?: Injected }).ethereum
-  const wallet = useWallet(provider)
-  const [network, setNetwork] = useState<Network>('local')
+function ConnectedWorkspace() {
+  const wallet = useWalletConnection()
+  const {provider} = wallet
+  const [network, setNetwork] = useState<Network>(() => sepoliaOnly || new URLSearchParams(location.search).get('network') === 'sepolia' ? 'sepolia' : 'local')
   const [locator, setLocator] = useState<Locator>({ vault: '' })
   const wrong = wallet.chain !== undefined && wallet.chain !== networks[network]
   return <><header><div className="top"><a className="brand" href="/wallet"><i aria-hidden="true">∪</i>Unison</a>
-    <a href="/wallet?lifecycle">Local lifecycle</a><a href="/wallet">Agreement lookup</a><a href="/">Local demo controls</a></div></header><main className="wallet">
+    {sepoliaOnly ? <a href="/">Sepolia lifecycle</a> : <a href="/wallet?lifecycle">Local lifecycle</a>}
+    <a href="/wallet">Agreement lookup</a>{!sepoliaOnly && <a href="/">Local demo controls</a>}</div></header><main className="wallet">
       <div className="title"><div><div className="context">Mock-asset agreement</div><h1>Wallet workspace</h1></div>
-        <button disabled={!provider || wallet.notice?.state === 'pending'} onClick={() => void wallet.connect()}>{wallet.account ? 'Reconnect wallet' : 'Connect wallet'}</button></div>
+        {wallet.account ? <button onClick={wallet.disconnect}>Disconnect wallet</button> :
+          <button disabled={!wallet.available || wallet.isPending} onClick={() => void wallet.connect()}>Connect wallet</button>}</div>
       <section className="panel"><label>Environment <select value={network} onChange={e => { setLocator({ vault: '' }); setNetwork(e.target.value as Network) }}>
-        <option value="local">Local Anvil · 31337</option><option value="sepolia">Unichain Sepolia · 1301</option></select></label>
+        {!sepoliaOnly && <option value="local">Local Anvil · 31337</option>}<option value="sepolia">Unichain Sepolia · 1301</option></select></label>
         <Facts items={[['Connected wallet', wallet.account || 'Disconnected']]} /></section>
-      {wallet.notice && <WalletNotice notice={wallet.notice} />}
-      {!provider ? <WalletNotice notice={{ state: 'disconnected', text: 'Open this page in a browser with an injected Ethereum wallet.' }} /> :
+      {wallet.declined && <WalletNotice notice={{ state: 'rejected-signature', text: 'Connection request declined or unavailable. Try again in your wallet.' }} />}
+      {!provider ? <WalletNotice notice={{ state: 'disconnected', text: wallet.available ? 'Connect your installed wallet to continue.' : 'Open this page in a browser with an injected Ethereum wallet.' }} /> :
         wrong ? <WalletNotice notice={{ state: 'wrong-network', text: 'Switch your wallet to ' + (network === 'local' ? 'Local Anvil' : 'Unichain Sepolia') + ' (' + networks[network] + ').' }} /> :
-          new URLSearchParams(location.search).has('lifecycle') ? (provider && wallet.account && wallet.chain === 31337 ?
-            <WalletLifecycle key={wallet.epoch} provider={provider} account={wallet.account}/> :
+          new URLSearchParams(location.search).has('lifecycle') ? (provider && wallet.account && wallet.chain === networks[network] ?
+            <WalletLifecycle key={[network, wallet.chain, wallet.account].join('/')} network={network} provider={provider} account={wallet.account}/> :
             <p>Connect an ordinary treasury, manager or Safe participant on the configured local chain.</p>) :
-          wallet.chain !== undefined && <Workspace key={[wallet.epoch, network].join('/')} provider={provider} account={wallet.account} network={network} locator={locator} onLocator={setLocator} />}
+          wallet.chain !== undefined && <Workspace key={[wallet.account, wallet.chain, network].join('/')} provider={provider} account={wallet.account} network={network} locator={locator} onLocator={setLocator} />}
     </main></>
+}
+
+/** Lazy-load the connector stack only when someone opens the participant workspace. */
+export function WalletPage() {
+  return <WalletProviders><ConnectedWorkspace/></WalletProviders>
 }
