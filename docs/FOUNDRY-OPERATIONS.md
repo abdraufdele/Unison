@@ -258,6 +258,32 @@ make foundry-broadcast-sepolia CONFIG=.local/ops/reviewed-sepolia.json MANIFEST=
 make foundry-broadcast-mainnet CONFIG=.local/ops/reviewed-mainnet.json MANIFEST=.local/ops/main-live.json ACCOUNT="$TREASURY_ACCOUNT" CONFIRM_CHAIN=130
 ```
 
+## Chain 1301 mock seed release plan
+
+From a prepared checkout, use the [Sepolia session configuration](LOCAL-VIEWER.md#separate-computers-on-unichain-sepolia) with the disposable treasury EOA as direct creator and immutable publisher, an independent manager and a fresh private manifest. Preserve the selected run ID across reviews of the same plan. Check the server-side archive first with `python3 -B scripts/ops/checkWalletArchive.py`. The default and a second candidate both served historical core code. Both failed the required historical sibling and failed-claim trace probes. Provider access remains a release prerequisite.
+
+| Seed signer nonce in the reviewed plan | Transaction | Check |
+| --- | --- | --- |
+| 1, 2 | Direct CREATE of two DemoTokens | Each issues 10,000 tokens to the treasury, six decimals. Ascending contract addresses determine A and B. |
+| 3, 4 | Direct CREATE of DemoReference, then HookInstaller | The publisher is the treasury. Manual parity is 1 B per A with an eight-decimal answer and a 60-second maximum age. |
+| 5, 6 | Direct CREATE of AgreementVault, then CompensationEscrow | Vault creation also creates OpeningQuote. Verify the treasury/manager and both recipients. The installer creates only the hook. |
+| 7 | Install ServiceHook by CREATE2 | Recompute factory, salt and init-code hash. Low 14 address bits must equal `0x0840` for before-add-liquidity and after-swap. |
+| 8, 9 | Bind actual hook and escrow through revision 2, then initialize the pinned PoolManager | The resulting draft has no consents, funding or active position. Fee 3,000 pips, tick spacing 60, opening square-root price 2⁹⁶. |
+
+The seed signer uses the existing Foundry encrypted-account route with a matching derived public address and explicit chain confirmation. Only that wallet pays for these nine zero-value transactions. After deployment, separately authorized wallet actions fund 2,000 A and 2,000 B of principal plus 100 B in escrow. The manager needs its own test ETH for consent and later actions. An existing plain 2-of-3 Safe would create a separate vault through the tested threshold CreateCall route with an executor. No Safe was specified for this seed. No new Safe infrastructure is required. The manual reference is refreshed by its publisher before activation. Principal recovery remains independent of reference freshness.
+
+Price the exact simulation before requesting authorization:
+
+```sh
+make foundry-preflight-sepolia
+make foundry-simulate-sepolia
+python3 -B scripts/ops/quoteSepoliaSeed.py "$MANIFEST"
+```
+
+The quote reads the sibling Forge dry-run JSON. It sums the nine simulated gas limits and samples the node's suggested priority fee. It queries the OP GasPriceOracle at a single identified block with each unsigned EIP-1559 transaction and the assumed fee cap of twice the base fee plus the tip. An unavailable operator estimate is shown as null. The total covers the seed only. Later approvals, lifecycle transactions, Safe execution, retries, changing fees and offchain services require separate budgets. See [the dated preparation record](../PLAN.md#sepolia-seed-deployment-preparation) for the measured amounts.
+
+Before authorizing a release, reconcile existing manifests and known sender receipts, verify current and pending sender nonces, inspect code and account nonces at the predicted addresses, confirm the provider passes the archive probe, and verify signing control privately. Reprice using the agreed roles and run ID. Share the ordered transaction digest and cost scope with the signer. If a send is interrupted, retain the original manifest, Forge journal and hashes. Compare every nonce, inclusion, receipt, created address and installed binding against the plan. Any pending or ambiguous outcome blocks another send. Obtain a new review for changed calldata, nonce or costs outside the authorized budget. [Partial-send procedure](#records-partial-sends-and-verification)
+
 ## Typed operations
 
 Each invocation checks the mined manifest, endpoint, chain, agreement, current terms and position. For writes, supply `ACTOR`, `RUN_ID`, `TERMS`, `POSITION`, `EXPECTED_STATE` and an absolute `DEADLINE` based on chain time. Accepts and funding commit to the hash onchain. Manager operations additionally commit to position and execution limits onchain. For methods whose ABI has no hash, state or deadline parameter, those checks take place during script simulation. Inclusion can follow another transaction or a state change. Re-read after each receipt and revision.
