@@ -5,14 +5,14 @@ from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from threading import Thread
 
 from web3 import Web3, IPCProvider
 from environment import ROOT, artifact, loadConfig, ownedChain, require
 from quoteSepoliaSeed import ORACLE
 from seedBrowser import buildScript, seedServer
-from seedSession import DIRECTORY, TREASURY, SeedSession
+from seedSession import DIGEST, DIRECTORY, TREASURY, SeedSession, checkedPlan
 
 
 class TestFeeProvider(IPCProvider):
@@ -83,6 +83,33 @@ def checkAdmission(directory, w, c):
         expectStop(recovered.review, "Unsigned plan changed.")
         print("PASS budget, occupied prediction, durable restart lock and altered plan")
 
+# Reopen a hashless fourth reservation with three canonical predecessors. Only read operations are modeled.
+def checkOutstanding():
+    m, rows = checkedPlan(DIRECTORY)
+    w = Mock()
+    w.eth.block_number = 10_000
+    w.eth.get_transaction_count.return_value = 4
+    confirmed = []
+    for n in range(1, 4):
+        header = n.to_bytes(32, "big")
+        confirmed.append(dict(receipt=dict(blockNumber=n, blockHash=Web3.to_hex(header)), paidWei=n))
+    w.eth.get_block.side_effect = lambda n: Mock(hash=n.to_bytes(32, "big"))
+    attempt = dict(nonce=4, block=4, id="test-only", cap=2_000_000, tip=1_000_000)
+    state = dict(digest=DIGEST, confirmed=confirmed, pending=attempt, rejections=[])
+    with TemporaryDirectory() as temp, patch("seedSession.checkedPlan", return_value=(m, rows)), patch("seedSession.checkNetwork"):
+        path = Path(temp) / "metamask-progress.json"
+        original = json.dumps(state).encode()
+        path.write_bytes(original)
+        for reserve in (None, None, 4):
+            session = SeedSession(path.parent, w, {})
+            result = session.review(reserve)
+            require(result["status"] == "pending" and result["nonce"] == 4 and result["confirmed"] == 3
+                    and result["transactionHash"] is None and "tx" not in result, "Uncertain request was released.")
+            require(path.read_bytes() == original, "Review rewrote the outstanding reservation.")
+        w.eth.get_transaction_count.assert_called_with(TREASURY, w.eth.block_number)
+    print("PASS repeated review and restart preserve the unknown nonce-4 reservation after three receipts.")
+
+
 # Keep the simulation inputs identical; isolate all writable evidence and the impersonated signer.
 def checkBrowser():
     c = loadConfig("sepolia", None)
@@ -118,4 +145,5 @@ def checkBrowser():
 
 
 if __name__ == "__main__":
+    checkOutstanding()
     checkBrowser()

@@ -151,7 +151,8 @@ class SeedSession:
         if attempt is None:
             return
         i = len(confirmed)
-        tx = findInclusion(w, i + 1, attempt["block"], w.eth.block_number)
+        require(attempt["nonce"] == int(rows[i]["nonce"], 16), "Outstanding nonce differs from the next reviewed row.")
+        tx = findInclusion(w, attempt["nonce"], attempt["block"], w.eth.block_number)
         if tx is None:
             return
         verifyEnvelope(tx, rows[i], attempt)
@@ -193,8 +194,10 @@ class SeedSession:
         i = len(confirmed)
         paid = sum(r["paidWei"] for r in confirmed)
         base = dict(confirmed=i, paid=str(paid), account=TREASURY, digest=DIGEST)
-        if self.state["pending"]:
-            return dict(base, status="pending", nonce=i+1)
+        attempt = self.state["pending"]
+        if attempt:
+            return dict(base, status="pending", nonce=attempt["nonce"], purpose=PURPOSE[i],
+                        reservedBlock=attempt["block"], transactionHash=attempt.get("hash"))
         if i == len(rows):
             self.complete(m)
             return dict(base, status="complete")

@@ -74,6 +74,9 @@ function display(result) {
   byId('details').textContent = [
     'Treasury ' + treasury, 'Verified transactions ' + result.confirmed + ' / 9',
     'Actual fees paid ' + eth(result.paid),
+    ...(result.status === 'pending' ? [result.purpose, 'Outstanding nonce ' + result.nonce +
+      ' · reserved at block ' + result.reservedBlock, result.transactionHash
+      ? 'Wallet transaction hash ' + result.transactionHash : 'No transaction hash is recorded.'] : []),
     ...(result.status === 'ready' ? [
       result.purpose, (result.create ? 'Predicted deployment ' : 'Target ') + result.target,
       'Nonce ' + result.nonce + ' · value 0 ETH · gas limit ' + result.gas,
@@ -82,7 +85,8 @@ function display(result) {
       'Observation block ' + result.block, 'Plan SHA-256 ' + result.digest] : [])
   ].join('\n')
   byId('status').textContent = {ready:'Review this transaction before requesting approval.',
-    pending:'A wallet request is outstanding. Reconcile after inclusion. Submission is locked.',
+    pending:'A wallet request is outstanding. Check MetaMask Activity for nonce ' + result.nonce +
+      ', then reconcile after inclusion. Submission is locked.',
     complete:'All nine transactions and deployment bindings verified. The mined manifest is saved.'}[result.status]
 }
 

@@ -63,8 +63,12 @@ try {
   await exercise([['chainChanged','0x1'],['chainChanged','0x515']], /Wallet changed during review/, false)
   await exercise([['accountsChanged',[]]], /Wallet changed during review/, false)
   await exercise([['disconnect',{}]], /Wallet changed during review/, false)
-  result.status = 'pending'
+  Object.assign(result, {confirmed:3, nonce:4, status:'pending', purpose:'Deploy hook installer',
+    reservedBlock:69443664, transactionHash:null})
   await exercise([['accountsChanged',[treasury]]], /Submission is locked/, false)
+  assert.match(await page.locator('#details').innerText(), /Outstanding nonce 4 · reserved at block 69443664/ )
+  assert.match(await page.locator('#details').innerText(), /No transaction hash is recorded/)
+  await exercise([], /Submission is locked/, false)
   assert.deepEqual(unexpected,[])
   assert.ok((await page.evaluate(()=>window.fixture.methods)).every(method =>
     ['eth_chainId','eth_accounts','eth_requestAccounts'].includes(method)))
