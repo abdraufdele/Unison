@@ -680,3 +680,38 @@ Nonce 4 matched the reviewed treasury CREATE, successful canonical receipt and e
 The old page retained a successful quote when a later review or reservation failed. Its combined error covered a missing operator estimate and a cumulative total above the limit. The failed historical quote was not retained. The displayed 0.000957107210656026 test ETH passes the inclusive 0.001 test ETH limit. The new response carries the observation block and fee components used for the decision, including on refusal; failed requests clear stale details. Both review and reservation still apply the full five-row estimate before issuing a wallet request.
 
 Live read-only quotes moved from 659217740289296 wei projected at block 69455921 to 814056822387934 wei at block 69456094. The L1 data estimate changed from 526055141369528 to 680894223468166 wei, while L2 at the fee cap held at 22750904000000 wei and operator fees at zero. The latest review returned ready for nonce 5 with the journal intact. Backend boundary checks and the intercepted Chromium reservation regressions passed, including missing operator data and over-limit repricing. Next action is a fresh review on the reloaded seed page.
+
+## Verified Unichain Sepolia mock seed
+
+All nine reviewed transactions from the treasury on chain 1301 succeeded. Independent RPC replay matched each sender, nonce, value, target, gas limit and exact creation/call bytes to the retained plan. Each receipt matched its canonical block and transaction index. Total fees paid were **0.000694571013252771 test ETH**, including L2 execution, receipt L1 fees and inclusion-block operator charges. [Mined deployment manifest](config/deployments/unichain-sepolia-mock.json)
+
+| Nonce | Operation | Created contract or call target | Canonical transaction |
+| ---: | --- | --- | --- |
+| 1 | Deploy mock B | [0x67Ef88E30A8713b56b2357500d2a350dA4f03912](https://sepolia.uniscan.xyz/address/0x67Ef88E30A8713b56b2357500d2a350dA4f03912) | [Block 69441261](https://sepolia.uniscan.xyz/tx/0x70d4702568006c4c0d2426f0f89c692bbe024a666df0845d10ebf308896dbdad) |
+| 2 | Deploy mock A | [0x44bB91E305CaE30871628f463e3ecfDa165E2d20](https://sepolia.uniscan.xyz/address/0x44bB91E305CaE30871628f463e3ecfDa165E2d20) | [Block 69443325](https://sepolia.uniscan.xyz/tx/0xc37d55cadf6ba781a7b9249da26a96e0f620b8a7f60aef7464b95442b64ea58c) |
+| 3 | Deploy manual reference | [0xEE49064e1036Ae66eb757f76B1483caD6Dd96835](https://sepolia.uniscan.xyz/address/0xEE49064e1036Ae66eb757f76B1483caD6Dd96835) | [Block 69443567](https://sepolia.uniscan.xyz/tx/0xe37107d29043e536a5085b208a007eca2628c6a9c885f84e270b2ac33a38d9a9) |
+| 4 | Deploy hook installer | [0xb615c9A5e097Af4F3A80d5C513D0FBc4E9663c84](https://sepolia.uniscan.xyz/address/0xb615c9A5e097Af4F3A80d5C513D0FBc4E9663c84) | [Block 69455348](https://sepolia.uniscan.xyz/tx/0x5d53a5b134dfc05d2ec492371b6af936ff3f0600f70486959e488fb89d32fa75) |
+| 5 | Deploy vault and quote helper | [0xe0390Fac22da3BF0e86cAC7BB6d0a0629B64C57B](https://sepolia.uniscan.xyz/address/0xe0390Fac22da3BF0e86cAC7BB6d0a0629B64C57B) | [Block 69456580](https://sepolia.uniscan.xyz/tx/0xb57dbb26a702e8699474968be06a37974de7e0908d0778f3c56a15604e81aa4c) |
+| 6 | Deploy compensation escrow | [0x901140aE7899C13ab967AA351BF92D28645D0838](https://sepolia.uniscan.xyz/address/0x901140aE7899C13ab967AA351BF92D28645D0838) | [Block 69457170](https://sepolia.uniscan.xyz/tx/0x2545316f10994c95ff599d3d799ec1d5d0016819fc60ba42f76b584cea18bc54) |
+| 7 | Install hook by CREATE2 | [0x574aF36df1C84eafeAa27571aF193838e0e5c840](https://sepolia.uniscan.xyz/address/0x574aF36df1C84eafeAa27571aF193838e0e5c840) | [Block 69457400](https://sepolia.uniscan.xyz/tx/0x8be2cdcba247e5e2bc7fc191a337082a1e238be8e4b9cf1e2f802c94e0372e40) |
+| 8 | Publish draft revision 2 | [0xe0390Fac22da3BF0e86cAC7BB6d0a0629B64C57B](https://sepolia.uniscan.xyz/address/0xe0390Fac22da3BF0e86cAC7BB6d0a0629B64C57B) | [Block 69457541](https://sepolia.uniscan.xyz/tx/0xc86d8d5dfd27027dff79f55a3df0e4e72bbf30d11634e68b8941ebd44a7beea4) |
+| 9 | Initialize fixed-fee pool | [0x00B036B58a818B1BC34d502D3fE730Db729e62AC](https://sepolia.uniscan.xyz/address/0x00B036B58a818B1BC34d502D3fE730Db729e62AC) | [Block 69457679](https://sepolia.uniscan.xyz/tx/0xa2083c1d15b39eed2d9127e0d520e7291bd3a04b9638083cc662808c933c9e3f) |
+
+The vault created quote helper `0x1423f7f3b4A601FA97448dDB5a74a2B79A2e319f`. Runtime and constructor verification passed for all eight deployed contracts and the pinned core identity matched. The treasury and manual reference publisher are `0x8e1ab2E805Ef3CC7941Ee9009a9461e5FB039b25`. The independent manager is `0xa1CB964C06D2e95c66574Ec67bd97BFCc4748E4a`. The escrow binds token B and both recipient addresses to this vault. The hook binds this vault and core and has permission mask `0x0840`. Pool ID `0x2a880e680625afd73fbcb0d2eface50085bfee8825f69b4e6e0a2ff3051c0754` matched the reviewed A/B pair, 3000-pip fee, tick spacing 60 and hook. The Initialize event and core slot 0 at the anchor and block 69458336 agreed on tick 0 and square-root price 2⁹⁶.
+
+At block 69458336 the vault was a revision-2 draft with both consents outstanding. Terms hash `0x085d605d0a0aeb2befa30ffadb79ce24d9d0ea687d88e6651ad2018695da198f`. Activation cutoff is **2026-12-04 14:43:28 UTC**. The manager had zero test ETH for gas. Remaining demo steps require separate authorization: independently review and accept the exact revision, approve the two exact allowances, fund principal and separate compensation, refresh the manual parity observation and activate before cutoff. Then exercise the permitted manager and settlement actions and independently verify the statement.
+
+The existing loopback lifecycle app uses the checked-in manifest and a private local journal. To reproduce from this checkout after `make viewer-build`:
+
+```sh
+mkdir -p -m 700 .local/ops/sepolia-release-plan-y6fYXW
+python3 -B -u scripts/ops/walletOperator.py --sepolia \
+  --manifest config/deployments/unichain-sepolia-mock.json \
+  --vault 0xe0390Fac22da3BF0e86cAC7BB6d0a0629B64C57B \
+  --anchor-hash 0x11a01fa43d58366b4e5e33347b815df94fd50699f3a858964b9f5fe736020866 \
+  --journal .local/ops/sepolia-release-plan-y6fYXW/app-agreement.json
+```
+
+Open [the configured wallet workspace](http://127.0.0.1:4174/) in the MetaMask profile on Unichain Sepolia. The root redirects to the seed vault and anchor. On a fresh journal choose **Open existing agreement** with the vault address above. An opened journal resumes the same draft on wallet connection.
+
+The production viewer build and both artifact/binding drift checks passed. A read-only Chromium session opened the mined vault in the running app and matched revision 2, its terms hash, treasury, manager and outstanding consent. Windows reached the same loopback URL (HTTP 200). This check used a controlled injected provider and issued no signing or submission requests.
