@@ -715,3 +715,19 @@ python3 -B -u scripts/ops/walletOperator.py --sepolia \
 Open [the configured wallet workspace](http://127.0.0.1:4174/) in the MetaMask profile on Unichain Sepolia. The root redirects to the seed vault and anchor. On a fresh journal choose **Open existing agreement** with the vault address above. An opened journal resumes the same draft on wallet connection.
 
 The production viewer build and both artifact/binding drift checks passed. A read-only Chromium session opened the mined vault in the running app and matched revision 2, its terms hash, treasury, manager and outstanding consent. Windows reached the same loopback URL (HTTP 200). This check used a controlled injected provider and issued no signing or submission requests.
+
+### Readiness for treasury consent
+
+The public manifest matched the retained mined record byte for byte. The existing coordinator was still serving that vault and anchor, and the Windows loopback check returned HTTP 200. The seed closeout, build and browser binding/read evidence above still applies.
+
+At [block 69471245](https://sepolia.uniscan.xyz/block/69471245), revision 2 was in Draft with neither consent recorded. Treasury held 0.004302799280578087 test ETH, 10,000 mock A and 10,000 mock B. Both vault allowances were zero. Manager held zero test ETH and zero mock A/B. Vault and escrow token balances were zero. The manager needs Sepolia gas for independent consent. Treasury and manager mined/pending nonces agreed at 10 and 0 respectively.
+
+**Next manual review.** Connect the treasury on chain 1301 in the running wallet workspace, then select **Accept this revision**. The simulated call to the seed vault was `accept(0x085d605d0a0aeb2befa30ffadb79ce24d9d0ea687d88e6651ad2018695da198f)`, transferring 0 ETH and 0 tokens, treasury nonce 10. Gas estimate was 97,911 and the app's corresponding gas limit was 122,388. At [fee observation block 69471269](https://sepolia.uniscan.xyz/block/69471269), estimated L2 execution was 146,866,500,000 wei, L1 data was 1,951,185,407,414 wei and operator charge was zero. Estimated total was **0.000002098051907414 test ETH**. At the full gas limit and sampled fee cap the projection was 0.000002195961407414 test ETH. Wallet fees and nonce must be refreshed before a separately authorized submission. This readiness check used reads and simulation only.
+
+The remaining demo sequence is:
+
+1. Treasury and manager independently review and accept the same terms hash before the cutoff. Treasury can complete its review while the manager obtains test gas.
+2. Treasury approves the vault for exactly 2,000 A and 2,100 B. Treasury funding sends 2,000 A and 2,000 B to principal custody and 100 B to the compensation escrow.
+3. Treasury publishes the manual parity observation and activates with an observation no more than 60 seconds old, before **2026-12-04 14:43:28 UTC**.
+4. Observe the matching, sufficiently liquid, in-range position covering the required band. Only qualifying chain seconds earn compensation during the 300-second period. The treasury may terminate early or anyone may finalize expiry.
+5. Treasury exits remaining liquidity and withdraws idle assets. Independently, claim earned B for the manager and refund only unearned B to treasury, preserving any unpaid earned reserve. Export and independently check the statement.
