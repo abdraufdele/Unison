@@ -73,7 +73,7 @@ async function connect() {
 // Present the current fee observation and the entire remaining budget before opening a wallet prompt.
 function display(result) {
   // Format wei losslessly for the wallet review.
-  const eth = value => formatEther(BigInt(value)) + ' test ETH'
+  const eth = value => value == null ? 'unavailable' : formatEther(BigInt(value)) + ' test ETH'
   byId('details').textContent = [
     'Treasury ' + treasury, 'Verified transactions ' + result.confirmed + ' / 9',
     'Actual fees paid ' + eth(result.paid),
@@ -84,10 +84,16 @@ function display(result) {
       result.purpose, (result.create ? 'Predicted deployment ' : 'Target ') + result.target,
       'Nonce ' + result.nonce + ' · value 0 ETH · gas limit ' + result.gas,
       'Max fee ' + result.cap + ' wei/gas · priority ' + result.tip + ' wei/gas',
-      'This transaction estimate ' + eth(result.fee), 'Remaining estimate ' + eth(result.remaining), 'Paid plus remaining ' + eth(result.projected) + ' / 0.001 test ETH',
-      'Observation block ' + result.block, 'Plan SHA-256 ' + result.digest] : [])
+      'This transaction estimate ' + eth(result.fee), 'Plan SHA-256 ' + result.digest] : []),
+    ...(['ready','budgetBlocked'].includes(result.status) ? [
+      'Remaining L2 execution at fee cap ' + eth(result.l2),
+      'Remaining L1 data ' + eth(result.l1), 'Remaining operator fees ' + eth(result.operator),
+      'Remaining estimate ' + eth(result.remaining), 'Paid plus remaining ' + eth(result.projected) + ' / ' + eth(result.limit),
+      'Fee observation block ' + result.block + ' · next nonce ' + result.nonce] : [])
   ].join('\n')
   byId('status').textContent = {ready:'Review this transaction before requesting approval.',
+    budgetBlocked:result.projected == null ? 'Operator fee unavailable. Review again for a complete quote.'
+      : 'Projected fees exceed the cumulative budget. Review again for a fresh quote.',
     pending:'A wallet request is outstanding. Check MetaMask Activity for nonce ' + result.nonce +
       ', then reconcile after inclusion. Submission is locked.',
     complete:'All nine transactions and deployment bindings verified. The mined manifest is saved.'}[result.status]
@@ -193,7 +199,7 @@ function bindButton(id, action) {
     byId('approve').disabled = true
     byId('status').textContent = 'Checking…'
     try { await action() }
-    catch (error) { review = undefined; byId('status').textContent = error.shortMessage || error.message }
+    catch (error) { review = undefined; byId('details').textContent = ''; byId('status').textContent = error.shortMessage || error.message }
     finally { busy = false; byId('approve').disabled = !review }
   }
 }

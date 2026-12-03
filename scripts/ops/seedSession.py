@@ -258,7 +258,15 @@ class SeedSession:
         q = quoteRemaining(w, m, rows[i:])
         block = q["block"]
         self.checkOccupancy(m, block)
-        require(q["totalAtCapWei"] is not None and paid + q["totalAtCapWei"] <= LIMIT, "Remaining fees exceed budget or are unknown.")
+        remaining = q["totalAtCapWei"]
+        operator = q["operatorAtGasLimitsWei"]
+        projected = None if remaining is None else paid + remaining
+        base.update(block=block, nonce=i+1, limit=str(LIMIT), l2=str(q["l2AtCapWei"]), l1=str(q["l1DataWei"]),
+                    operator=None if operator is None else str(operator),
+                    remaining=None if remaining is None else str(remaining),
+                    projected=None if projected is None else str(projected))
+        if projected is None or projected > LIMIT:
+            return dict(base, status="budgetBlocked")
         require(q["simulatedSenderBalanceWei"] >= q["totalAtCapWei"], "Treasury balance is insufficient.")
         require(q["observedSenderNonce"] == q["pendingSenderNonce"] == w.eth.get_transaction_count(TREASURY, "pending")
                 == i + 1, "Treasury nonce conflict. Inspect prior transactions.")
@@ -266,9 +274,8 @@ class SeedSession:
         row = rows[i]
         fee = q["rows"][0]
         single = fee["gasLimit"] * q["feeCapWei"] + fee["operatorFeeWei"] + fee["l1DataWei"]
-        result = dict(base, status="ready", purpose=PURPOSE[i], nonce=i+1, target=row["to"] or m["addresses"][CREATED[i][0]],
-                      create=row["to"] is None, gas=int(row["gas"],16), fee=str(single), remaining=str(q["totalAtCapWei"]),
-                      projected=str(paid+q["totalAtCapWei"]), block=block, blockHash=q["blockHash"],
+        result = dict(base, status="ready", purpose=PURPOSE[i], target=row["to"] or m["addresses"][CREATED[i][0]],
+                      create=row["to"] is None, gas=int(row["gas"],16), fee=str(single), blockHash=q["blockHash"],
                       cap=q["feeCapWei"], tip=q["sampledTipWei"])
         if reserve is not None:
             require(reserve == i+1, "Review changed. Read the next transaction before approving.")

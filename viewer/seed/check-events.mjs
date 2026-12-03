@@ -12,6 +12,7 @@ try {
   const result = {confirmed:1, paid:'738901587858', status:'ready', nonce:2, purpose:'Deploy principal token A',
     gas:640381, target:other, create:true, cap:2000000, tip:1000000, fee:'1', remaining:'8', projected:'738901587866',
     block:10, digest:'event fixture'}
+  let blockedQuote
   let recoveryPosts = 0
   let onReview
   await page.route('**/*', async route => {
@@ -22,6 +23,8 @@ try {
       await onReview()
       return route.fulfill({json:result})
     }
+    if (host === origin && pathname === '/reserve' && blockedQuote)
+      return route.fulfill({json:blockedQuote})
     if (host === origin && pathname === '/recovery-review') {
       assert.deepEqual(route.request().postDataJSON(),{ref:'test-review'})
       return route.fulfill({json:{nonce:4, minedNonce:4, block:10, blockHash:'test-block'}})
@@ -75,6 +78,20 @@ try {
   await exercise([['chainChanged','0x1'],['chainChanged','0x515']], /Wallet changed during review/, false)
   await exercise([['accountsChanged',[]]], /Wallet changed during review/, false)
   await exercise([['disconnect',{}]], /Wallet changed during review/, false)
+  // Replace a previously affordable review with the actual blocked reservation quote.
+  Object.assign(result,{nonce:4,blockHash:'test-block',limit:'1000000000000000',l2:'4',l1:'4',operator:'0'})
+  for (const projected of ['1000000000000001',null]) {
+    await exercise([],/Review this transaction/,true)
+    blockedQuote = {...result, status:'budgetBlocked', block:11, projected,
+      operator:projected === null ? null : '0', remaining:projected === null ? null : '999261098412143'}
+    await page.click('#approve')
+    await page.waitForFunction(()=>/^(Projected fees exceed|Operator fee unavailable)/.test(document.querySelector('#status').textContent))
+    const details = await page.locator('#details').innerText()
+    assert.match(details,/Fee observation block 11/)
+    assert.match(details,projected === null ? /Paid plus remaining unavailable/ : /Paid plus remaining 0.001000000000000001/)
+    assert.equal(await page.locator('#approve').isEnabled(),false)
+  }
+  blockedQuote = undefined
   Object.assign(result, {confirmed:3, nonce:4, status:'pending', purpose:'Deploy hook installer',
     reservedBlock:69443664, transactionHash:null, recoveryRef:"test-review"})
   await exercise([['accountsChanged',[treasury]]], /Submission is locked/, false)

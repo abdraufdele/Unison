@@ -68,7 +68,7 @@ def checkAdmission(directory, w, c):
         shutil.copytree(directory, path)
         session = SeedSession(path,w,c)
         with patch("seedSession.LIMIT", 1):
-            expectStop(session.review, "exceed budget")
+            require(session.review(1)["status"] == "budgetBlocked" and session.state["pending"] is None, "Budget gate failed.")
         snap = w.provider.make_request("evm_snapshot",[])["result"]
         addr = json.loads((path/"seed.json").read_text())["addresses"]["token1"]
         w.provider.make_request("anvil_setCode", [addr, "0x00"])
@@ -159,6 +159,35 @@ def checkOutstanding():
     print("PASS explicit recovery, stale confirmation and nonce/occupancy conflicts, restart history and late-response lock.")
 
 
+# Exercise the inclusive cumulative cap and missing operator data without issuing a wallet request.
+def checkFeeBudget():
+    manifest, rows = checkedPlan(DIRECTORY)
+    paid = 110411694919768
+    limit = 10**15
+    w = Mock()
+    w.eth.get_transaction_count.return_value = 5
+    blockHash = bytes(32)
+    w.eth.get_block.return_value = Mock(hash=blockHash)
+    with TemporaryDirectory() as tmp, patch("seedSession.checkedPlan", return_value=(manifest, rows)), patch("seedSession.checkNetwork"):
+        session = SeedSession(Path(tmp), w, {})
+        session.state["confirmed"] = [dict(paidWei=n) for n in (0,0,0,paid)]
+        for projected in (957107210656026, limit, limit+1, None):
+            remaining = None if projected is None else projected-paid
+            quote = dict(block=10, blockHash=Web3.to_hex(blockHash), simulatedSenderBalanceWei=limit,
+                         observedSenderNonce=5, pendingSenderNonce=5, feeCapWei=2, sampledTipWei=1,
+                         l2AtCapWei=100, l1DataWei=200 if remaining is None else remaining-100,
+                         operatorAtGasLimitsWei=None if remaining is None else 0, totalAtCapWei=remaining,
+                         rows=[dict(gasLimit=20,operatorFeeWei=0,l1DataWei=5)])
+            blocked = projected is None or projected > limit
+            with patch.object(session, "reconcile"), patch.object(session, "checkOccupancy"), patch("seedSession.quoteRemaining", return_value=quote) as priced:
+                result = session.review(5 if blocked else None)
+            priced.assert_called_once_with(w, manifest, rows[4:])
+            require(result["status"] == ("budgetBlocked" if blocked else "ready") and result["projected"]
+                    == (None if projected is None else str(projected)), "Wrong cumulative budget decision.")
+            require("tx" not in result and not session.path.exists(), "Quote unexpectedly reserved a transaction.")
+    print("PASS reported total, exact cap, one wei over cap, unavailable operator fee and blocked reservation.")
+
+
 # Keep the simulation inputs identical; isolate all writable evidence and the impersonated signer.
 def checkBrowser():
     c = loadConfig("sepolia", None)
@@ -194,5 +223,6 @@ def checkBrowser():
 
 
 if __name__ == "__main__":
+    checkFeeBudget()
     checkOutstanding()
     checkBrowser()
