@@ -16,6 +16,7 @@ from forgeSuite import deploy
 from safeDraft import createLocalSafe
 from safeTransaction import localInstance, localSignature, safeContract
 from verifyInvoice import InvoiceRPC, verifyFile
+from safeFunding import custodyAt
 from walletOperator import RestrictedReads, SepoliaOperator, SepoliaReads, hostedSession
 
 
@@ -24,8 +25,55 @@ class ForkReader(RestrictedReads, IPCProvider):
     methods = SepoliaReads.methods
 
 
+# Exercise receipt-local approvals against both real demo tokens with sibling tracing unavailable.
+def checkDirectAllowances(w, command, seed):
+    owner = seed["treasury"]
+    actor = seed["manager"]
+    command(owner, "open", vault=seed["addresses"]["vault"])
+    for kind, sender in (("accept", owner), ("accept", actor), ("approveA", owner), ("approveB", owner)):
+        review = command(sender, "review", kind=kind, inputs={})["review"]
+        intent = command(sender, "intent", id=review["id"])
+        w.manager.request_blocking("evm_setAutomine", [False])
+        try:
+            tx = w.eth.send_transaction(intent["tx"])
+            sibling = w.eth.send_transaction(dict(to=owner, value=0, gas=21000, **{"from": w.eth.accounts[8]}))
+            w.manager.request_blocking("evm_mine", [])
+        finally:
+            w.manager.request_blocking("evm_setAutomine", [True])
+        receipt = w.eth.get_transaction_receipt(tx)
+        require(receipt.blockHash == w.eth.get_transaction_receipt(sibling).blockHash, "Missing sibling control.")
+        args = dict(ticket=intent["ticket"], hash=Web3.to_hex(tx))
+        with patch("walletActions.checkSiblings", side_effect=AssertionError("Unexpected sibling trace gate.")):
+            if kind in ("approveA", "approveB"):
+                with patch("walletActions.events", return_value=[]):
+                    try:
+                        command(sender, "submitted", **args)
+                    except ValueError as error:
+                        require("Approval event" in str(error), "Unexpected attribution failure.")
+                    else:
+                        raise AssertionError("Missing approval event was accepted.")
+                    summary = command(sender, "status")
+                    require(summary["incomplete"] and summary["pendingHash"] == args["hash"]
+                            and not summary["actions"], "Unproven approval lost its journal lock.")
+                # Preserve the durable lock if the event matches but the closing allowance does not.
+                def inconsistentAllowance(reader, manifest, number):
+                    custody = custodyAt(reader, manifest, number)
+                    if number == receipt.blockNumber:
+                        custody["allowances"][0 if kind == "approveA" else 1] = 0
+                    return custody
+
+                with patch("walletActions.custodyAt", side_effect=inconsistentAllowance):
+                    summary = command(sender, "status")
+                    require(summary["incomplete"] and summary["pendingHash"] == args["hash"]
+                            and not summary["actions"], "Wrong allowance lost its journal lock.")
+            state = command(sender, "submitted", **args)
+            require(not state["pending"] and state["history"][-1]["result"] == "confirmed"
+                    and state["history"][-1]["hash"] == args["hash"], "Exact receipt did not resolve its lock.")
+    require("fund" in state["actions"], "Both exact allowances are required for funding.")
+
+
 # Exercise wallet-reviewed envelopes on a disposable fork. Only the external fixture wallet can submit.
-def checkFork(useSafe, browser):
+def checkFork(useSafe, browser, allowancesOnly=False):
     c = loadConfig("sepolia", None)
     with tempfile.TemporaryDirectory(dir=ROOT/".local/ops") as temp, ownedChain(c) as w:
         localInstance(w)
@@ -64,8 +112,14 @@ def checkFork(useSafe, browser):
 
         # Drive the production journal from separate roles while retaining the public RPC restriction.
         def command(actor, name, **fields):
-            return operator.handle(dict(command=name, actor=actor, context=operator.context(), **fields))
+            if name != "status":
+                fields["context"] = operator.context()
+            return operator.handle(dict(command=name, actor=actor, **fields))
 
+        if allowancesOnly:
+            checkDirectAllowances(w, command, seed)
+            print("A/B approval event, allowance and pending-lock checks passed.", flush=True)
+            return
         if browser:
             runHostedBrowser(operator, folder, signingEndpoint(w), dict(seed, treasury=treasury, safeLocal=profile), port)
             state = operator.state
@@ -123,5 +177,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--safe", action="store_true")
     parser.add_argument("--browser", action="store_true")
+    parser.add_argument("--allowances-only", action="store_true")
     args = parser.parse_args()
-    checkFork(args.safe, args.browser)
+    if args.allowances_only and (args.safe or args.browser):
+        parser.error("--allowances-only exercises the direct operator route")
+    checkFork(args.safe, args.browser, args.allowances_only)

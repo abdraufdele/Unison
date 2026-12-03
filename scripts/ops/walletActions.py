@@ -3,7 +3,7 @@ import copy
 
 from web3 import Web3
 
-from environment import contract, require, verifyRuntime
+from environment import artifact, contract, require, verifyRuntime
 from lifecycle import prepareAction, wire
 from safeAccept import checkSiblings, verifyReceipt
 from safeCloseout import CLOSEOUT, DIRECT, closeAction, comparableClose, rightsAt, verifyClose
@@ -200,6 +200,19 @@ def reviewFields(review):
     return review
 
 
+# Match one direct call to its canonical block position and exact reviewed envelope.
+def verifyDirectCall(w, m, review, receipt, block, target, calldata):
+    index = receipt.transactionIndex
+    require(block.hash == receipt.blockHash and 0 <= index < len(block.transactions)
+            and block.transactions[index] == receipt.transactionHash, "Direct receipt is not canonically included.")
+    tx = w.eth.get_transaction(receipt.transactionHash)
+    require(tx.hash == receipt.transactionHash and tx.blockHash == block.hash and tx.transactionIndex == index
+            and tx.chainId == review["chainId"] == m["chainId"] and tx.nonce == review["nonce"]
+            and tx["from"] == review["sender"]
+            and tx.to == target and tx.value == 0 and Web3.to_hex(tx.input) == calldata,
+            "Mined transaction differs from the reviewed direct call.")
+
+
 # Attribute direct consent to the vault's own receipt event and verify the accepted revision at inclusion.
 def verifyDirectConsent(w, m, review, receipt, block):
     party = review["sender"]
@@ -207,15 +220,8 @@ def verifyDirectConsent(w, m, review, receipt, block):
     revision = int(review["revision"])
     digest = Web3.to_bytes(hexstr=review["termsHash"])
     calldata = vault.functions.accept(digest)._encode_transaction_data()
-    index = receipt.transactionIndex
-    require(block.hash == receipt.blockHash and 0 <= index < len(block.transactions)
-            and block.transactions[index] == receipt.transactionHash, "Consent receipt is not canonically included.")
-    tx = w.eth.get_transaction(receipt.transactionHash)
-    require(tx.hash == receipt.transactionHash and tx.blockHash == block.hash and tx.transactionIndex == index
-            and tx.chainId == review["chainId"] == m["chainId"] and tx.nonce == review["nonce"]
-            and tx["from"] == party and party in (m["treasury"], m["manager"])
-            and tx.to == review["vault"] == vault.address and tx.value == 0 and Web3.to_hex(tx.input) == calldata,
-            "Mined consent differs from the reviewed call.")
+    require(party in (m["treasury"], m["manager"]) and review["vault"] == vault.address, "Wrong consent party or vault.")
+    verifyDirectCall(w, m, review, receipt, block, vault.address, calldata)
     expected = dict(party=party, revision=revision, termsHash=digest)
     accepted = vault.functions.treasuryAcceptedRevision if party == m["treasury"] else vault.functions.managerAcceptedRevision
     require(events(vault.events.PartyAccepted, receipt, vault.address) == [expected]
@@ -223,6 +229,33 @@ def verifyDirectConsent(w, m, review, receipt, block):
             and vault.functions.termsHash().call(block_identifier=block.number) == digest,
             "Consent evidence differs from the reviewed revision.")
     require(w.eth.get_block(block.number).hash == block.hash, "Consent receipt block changed.")
+
+
+# A pinned DemoToken approval only sets one allowance and emits one Approval from the token itself.
+def verifyDirectAllowance(w, m, review, receipt, block):
+    a = m["addresses"]
+    vault = contract(w, "AgreementVault", a["vault"])
+    terms = vault.functions.currentTerms().call(block_identifier=block.number)
+    kind = review["kind"]
+    first = kind.endswith("A")
+    role = "token0" if first else "token1"
+    token = contract(w, "DemoToken", a[role])
+    code = w.eth.get_code(token.address, block.number)
+    require(code == Web3.to_bytes(hexstr=artifact("DemoToken")["deployedBytecode"]["object"])
+            and Web3.to_hex(Web3.keccak(code)) == m["runtime"][role]["keccak256"], "Unrecognized approval token runtime.")
+    amount = terms.parameters.inventory0 if first else terms.parameters.inventory1 + terms.parameters.budget
+    if kind.startswith("revoke"):
+        amount = 0
+    note = review["effects"]
+    require(review["sender"] == terms.treasury == m["treasury"] and review["vault"] == terms.vault == vault.address
+            and terms.revision == int(review["revision"]) and note["spender"] == vault.address
+            and note["token"] == token.address == (terms.bindings.token0 if first else terms.bindings.token1)
+            and int(note["allowanceAfter"]) == amount, "Approval differs from the reviewed terms.")
+    calldata = token.functions.approve(vault.address, amount)._encode_transaction_data()
+    verifyDirectCall(w, m, review, receipt, block, token.address, calldata)
+    expected = dict(owner=m["treasury"], spender=vault.address, value=amount)
+    require(len(receipt.logs) == 1 and events(token.events.Approval, receipt, token.address) == [expected],
+            "Missing or incorrect token Approval event.")
 
 
 # Attribute a mined operation to its reviewed envelope, branching on the actual Safe inner result first.
@@ -238,7 +271,11 @@ def confirmEffects(w, c, m, review, receipt):
     if kind == "accept" and "transaction" not in review and receipt.status == 1:
         verifyDirectConsent(w, m, review, receipt, block)
         return "confirmed"
-    checkSiblings(w, m, block, receipt)
+    if (m["network"] == "sepolia" and kind in ("approveA", "approveB", "revokeA", "revokeB")
+            and "transaction" not in review and receipt.status == 1):
+        verifyDirectAllowance(w, m, review, receipt, block)
+    else:
+        checkSiblings(w, m, block, receipt)
     outcome = "success" if receipt.status else "outer-revert"
     if "transaction" in review:
         safe = checkedSafe(w, m["safeLocal"])
