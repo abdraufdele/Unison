@@ -12,6 +12,7 @@ try {
   const result = {confirmed:1, paid:'738901587858', status:'ready', nonce:2, purpose:'Deploy principal token A',
     gas:640381, target:other, create:true, cap:2000000, tip:1000000, fee:'1', remaining:'8', projected:'738901587866',
     block:10, digest:'event fixture'}
+  let recoveryPosts = 0
   let onReview
   await page.route('**/*', async route => {
     const {pathname, origin:host} = new URL(route.request().url())
@@ -20,6 +21,15 @@ try {
     if (host === origin && pathname === '/review' && onReview) {
       await onReview()
       return route.fulfill({json:result})
+    }
+    if (host === origin && pathname === '/recovery-review') {
+      assert.deepEqual(route.request().postDataJSON(),{ref:'test-review'})
+      return route.fulfill({json:{nonce:4, minedNonce:4, block:10, blockHash:'test-block'}})
+    }
+    if (host === origin && pathname === '/retire') {
+      assert.deepEqual(route.request().postDataJSON(),{ref:'test-review', confirmation:'RETIRE 4'})
+      recoveryPosts++
+      return route.fulfill({json:{status:'retired', nonce:4}})
     }
     unexpected.push(pathname)
     return route.abort()
@@ -33,6 +43,8 @@ try {
       on(event, handler) { listeners.set(event,handler) },
       async request({method}) {
         state.methods.push(method)
+        if (method === 'eth_getBlockByNumber') return {hash:'test-block'}
+        if (method === 'eth_getTransactionCount') return '0x4'
         if (method === 'eth_chainId') return state.chain
         if (['eth_accounts', 'eth_requestAccounts'].includes(method)) return state.accounts
         throw Error('Unexpected wallet request '+method)
@@ -64,13 +76,21 @@ try {
   await exercise([['accountsChanged',[]]], /Wallet changed during review/, false)
   await exercise([['disconnect',{}]], /Wallet changed during review/, false)
   Object.assign(result, {confirmed:3, nonce:4, status:'pending', purpose:'Deploy hook installer',
-    reservedBlock:69443664, transactionHash:null})
+    reservedBlock:69443664, transactionHash:null, recoveryRef:"test-review"})
   await exercise([['accountsChanged',[treasury]]], /Submission is locked/, false)
   assert.match(await page.locator('#details').innerText(), /Outstanding nonce 4 · reserved at block 69443664/ )
   assert.match(await page.locator('#details').innerText(), /No transaction hash is recorded/)
   await exercise([], /Submission is locked/, false)
+  // Keep every recovery operation intercepted, including the positive acknowledgement.
+  for (const answer of [null,'RETIRE 3','RETIRE 4']) {
+    page.once('dialog', dialog => answer === null ? dialog.dismiss() : dialog.accept(answer))
+    await page.click('#recover')
+    await page.waitForFunction(() => /^(Recovery cancelled|Archived the unknown request)/.test(document.querySelector('#status').textContent))
+    assert.equal(recoveryPosts,answer === 'RETIRE 4' ? 1 : 0)
+    assert.equal(await page.locator('#approve').isEnabled(),false)
+  }
   assert.deepEqual(unexpected,[])
   assert.ok((await page.evaluate(()=>window.fixture.methods)).every(method =>
-    ['eth_chainId','eth_accounts','eth_requestAccounts'].includes(method)))
-  console.log('PASS repeated identity events, transient identity changes, disconnect and pending lock. Zero wallet sends.')
+    ['eth_chainId','eth_accounts','eth_requestAccounts','eth_getBlockByNumber','eth_getTransactionCount'].includes(method)))
+  console.log('PASS repeated identity events, transient identity changes, disconnect and explicit retirement after cancellation. Zero wallet sends.')
 } finally { await browser.close() }

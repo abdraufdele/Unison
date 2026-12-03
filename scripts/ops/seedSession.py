@@ -147,16 +147,23 @@ class SeedSession:
             r = item["receipt"]
             require(Web3.to_hex(w.eth.get_block(r["blockNumber"]).hash) == r["blockHash"],
                     "A previously verified receipt was reorganized. Stop for inspection.")
-        attempt = self.state["pending"]
-        if attempt is None:
+        attempts = self.outstandingAttempts()
+        if not attempts:
             return
         i = len(confirmed)
-        require(attempt["nonce"] == int(rows[i]["nonce"], 16), "Outstanding nonce differs from the next reviewed row.")
-        tx = findInclusion(w, attempt["nonce"], attempt["block"], w.eth.block_number)
+        nonce = int(rows[i]["nonce"], 16)
+        require(all(a["nonce"] == nonce for a in attempts), "Outstanding nonce differs from the next reviewed row.")
+        tx = findInclusion(w, nonce, min(a["block"] for a in attempts), w.eth.block_number)
         if tx is None:
             return
+        # An older request can arrive after retirement. Attribute only an exactly reviewed envelope.
+        attempt = next((a for a in attempts if tx.maxFeePerGas == a["cap"] and tx.maxPriorityFeePerGas == a["tip"]), None)
+        require(attempt is not None, "Mined fees differ from all reviewed requests.")
         verifyEnvelope(tx, rows[i], attempt)
-        require(not attempt.get("hash") or Web3.to_hex(tx.hash) == attempt["hash"], "Wallet hash was replaced.")
+        for issued in attempts:
+            if issued.get("hash"):
+                require(Web3.to_hex(tx.hash) == issued["hash"], "Wallet hash was replaced.")
+                verifyEnvelope(tx, rows[i], issued)
         r = w.eth.get_transaction_receipt(tx.hash)
         require(r.status == 1 and r.transactionHash == tx.hash and r.blockHash == tx.blockHash
                 and w.eth.get_block(r.blockNumber).hash == r.blockHash, "Reverted or noncanonical receipt.")
@@ -167,6 +174,52 @@ class SeedSession:
         self.state["confirmed"] = [*confirmed, item]
         self.state["pending"] = None
         self.persist()
+
+    # Include retired attempts at the next nonce so late evidence survives reloads and retries.
+    def outstandingAttempts(self):
+        nonce = len(self.state["confirmed"]) + 1
+        attempts = [dict(entry["attempt"], hash=entry.get("lateHash")) for entry in self.state.get("retirements", [])
+                    if entry["attempt"]["nonce"] == nonce]
+        if self.state["pending"]:
+            attempts.append(self.state["pending"])
+        return attempts
+
+    # Use a separate identifier for recovery. The wallet response credential stays with its issuing tab.
+    def recoveryRef(self, attempt):
+        return hashlib.sha256(attempt["id"].encode()).hexdigest()
+
+    # Check the same reservation again at confirmation time, and archive it without preparing a transaction.
+    def recover(self, ref, confirmation=None):
+        m, rows = checkedPlan(self.directory)
+        w = self.w
+        checkNetwork(w, self.config)
+        self.reconcile(m, rows)
+        attempt = self.state["pending"]
+        require(attempt and self.recoveryRef(attempt) == ref, "Reservation changed. Review again.")
+        require(not any(a.get("hash") for a in self.outstandingAttempts()), "A wallet hash was recorded. Reconcile after inclusion.")
+        nonce = attempt["nonce"]
+        head = w.eth.get_block("latest")
+        require(head.number >= attempt["block"], "RPC is behind the reservation.")
+        self.checkOccupancy(m, head.number)
+        mined = w.eth.get_transaction_count(TREASURY, head.number)
+        pending = w.eth.get_transaction_count(TREASURY, "pending")
+        require(mined == pending == nonce, "Treasury nonce changed. Keep the lock and reconcile.")
+        require(w.eth.get_block(head.number).hash == head.hash, "Recovery observation was reorganized.")
+        evidence = dict(block=head.number, blockHash=Web3.to_hex(head.hash), nonce=nonce,
+                        minedNonce=mined, pendingNonce=pending)
+        if confirmation is None:
+            return evidence
+        require(confirmation == f"RETIRE {nonce}", "Explicit nonce-specific confirmation is required.")
+        entry = dict(attempt=dict(attempt), observation=evidence, confirmation=confirmation,
+                     walletChecked=True, outcome="unknown")
+        previous = self.state
+        self.state = dict(previous, pending=None, retirements=[*previous.get("retirements", []), entry])
+        try:
+            self.persist()
+        except OSError:
+            self.state = previous
+            raise
+        return {"status": "retired", "nonce": nonce}
 
     # Write a separate mined record only after the existing whole-deployment verifiers pass.
     def complete(self, m):
@@ -194,24 +247,17 @@ class SeedSession:
         i = len(confirmed)
         paid = sum(r["paidWei"] for r in confirmed)
         base = dict(confirmed=i, paid=str(paid), account=TREASURY, digest=DIGEST)
-        attempt = self.state["pending"]
+        attempt = next((a for a in self.outstandingAttempts() if a.get("hash")), self.state["pending"])
         if attempt:
             return dict(base, status="pending", nonce=attempt["nonce"], purpose=PURPOSE[i],
-                        reservedBlock=attempt["block"], transactionHash=attempt.get("hash"))
+                        reservedBlock=attempt["block"], transactionHash=attempt.get("hash"),
+                        recoveryRef=None if attempt.get("hash") else self.recoveryRef(attempt))
         if i == len(rows):
             self.complete(m)
             return dict(base, status="complete")
         q = quoteRemaining(w, m, rows[i:])
         block = q["block"]
-        expected = {role: hashValue for r in confirmed for role, hashValue in r["runtimes"].items()}
-        for roles in CREATED:
-            for role in roles:
-                addr = m["addresses"][role]
-                code = w.eth.get_code(addr, block)
-                if role in expected:
-                    require(Web3.to_hex(Web3.keccak(code)) == expected[role], "Confirmed runtime changed: " + role)
-                else:
-                    require(not code and w.eth.get_transaction_count(addr, block) == 0, "Occupied address: " + role)
+        self.checkOccupancy(m, block)
         require(q["totalAtCapWei"] is not None and paid + q["totalAtCapWei"] <= LIMIT, "Remaining fees exceed budget or are unknown.")
         require(q["simulatedSenderBalanceWei"] >= q["totalAtCapWei"], "Treasury balance is insufficient.")
         require(q["observedSenderNonce"] == q["pendingSenderNonce"] == w.eth.get_transaction_count(TREASURY, "pending")
@@ -236,9 +282,28 @@ class SeedSession:
                 result["tx"]["to"] = row["to"]
         return result
 
+    # Verify each occupied or vacant prediction against the durable confirmed prefix.
+    def checkOccupancy(self, m, block):
+        expected = {role: value for r in self.state["confirmed"] for role, value in r["runtimes"].items()}
+        for roles in CREATED:
+            for role in roles:
+                addr = m["addresses"][role]
+                code = self.w.eth.get_code(addr, block)
+                if role in expected:
+                    require(Web3.to_hex(Web3.keccak(code)) == expected[role], "Confirmed runtime changed: " + role)
+                else:
+                    require(not code and self.w.eth.get_transaction_count(addr, block) == 0, "Occupied address: " + role)
+
     # Only an explicit wallet rejection can withdraw an unseen intent. All ambiguous responses stay locked.
     def report(self, key, outcome):
         attempt = self.state["pending"]
+        if not attempt or attempt["id"] != key:
+            archived = next((e for e in self.state.get("retirements", []) if e["attempt"]["id"] == key), None)
+            require(archived and isinstance(outcome, str) and re.fullmatch(r"0x[0-9a-fA-F]{64}", outcome)
+                    and archived.get("lateHash", outcome) == outcome, "This wallet request is no longer current.")
+            archived["lateHash"] = outcome
+            self.persist()
+            return {"status": "recorded"}
         require(attempt and secrets.compare_digest(key, attempt["id"]), "This wallet request is no longer current.")
         if outcome == "rejected":
             require(not attempt.get("hash") and self.w.eth.get_transaction_count(TREASURY,"pending") == attempt["nonce"],

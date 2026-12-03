@@ -9,10 +9,11 @@ from unittest.mock import Mock, patch
 from threading import Thread
 
 from web3 import Web3, IPCProvider
+from web3.datastructures import AttributeDict
 from environment import ROOT, artifact, loadConfig, ownedChain, require
 from quoteSepoliaSeed import ORACLE
 from seedBrowser import buildScript, seedServer
-from seedSession import DIGEST, DIRECTORY, TREASURY, SeedSession, checkedPlan
+from seedSession import CREATED, DIGEST, DIRECTORY, TREASURY, SeedSession, checkedPlan
 
 
 class TestFeeProvider(IPCProvider):
@@ -88,12 +89,19 @@ def checkOutstanding():
     m, rows = checkedPlan(DIRECTORY)
     w = Mock()
     w.eth.block_number = 10_000
-    w.eth.get_transaction_count.return_value = 4
+    w.eth.get_transaction_count.side_effect = lambda addr, block: 4 if addr == TREASURY else 0
     confirmed = []
     for n in range(1, 4):
         header = n.to_bytes(32, "big")
-        confirmed.append(dict(receipt=dict(blockNumber=n, blockHash=Web3.to_hex(header)), paidWei=n))
-    w.eth.get_block.side_effect = lambda n: Mock(hash=n.to_bytes(32, "big"))
+        runtimes = {role: Web3.to_hex(Web3.keccak(b"fixture runtime")) for role in CREATED[n-1]}
+        confirmed.append(dict(receipt=dict(blockNumber=n, blockHash=Web3.to_hex(header)), paidWei=n, runtimes=runtimes))
+    occupied = {m["addresses"][role] for entry in confirmed for role in entry["runtimes"]}
+    w.eth.get_code.side_effect = lambda addr, block: b"fixture runtime" if addr in occupied else b""
+    # Model canonical historical headers and a much later head without using a live RPC.
+    def headerAt(number):
+        height = w.eth.block_number if number == "latest" else number
+        return Mock(number=height, hash=height.to_bytes(32, "big"))
+    w.eth.get_block.side_effect = headerAt
     attempt = dict(nonce=4, block=4, id="test-only", cap=2_000_000, tip=1_000_000)
     state = dict(digest=DIGEST, confirmed=confirmed, pending=attempt, rejections=[])
     with TemporaryDirectory() as temp, patch("seedSession.checkedPlan", return_value=(m, rows)), patch("seedSession.checkNetwork"):
@@ -107,7 +115,48 @@ def checkOutstanding():
                     and result["transactionHash"] is None and "tx" not in result, "Uncertain request was released.")
             require(path.read_bytes() == original, "Review rewrote the outstanding reservation.")
         w.eth.get_transaction_count.assert_called_with(TREASURY, w.eth.block_number)
-    print("PASS repeated review and restart preserve the unknown nonce-4 reservation after three receipts.")
+        ref = result["recoveryRef"]
+        require(session.recover(ref)["minedNonce"] == 4 and path.read_bytes() == original, "Preview changed the journal.")
+        expectStop(lambda: session.recover(ref, ""), "confirmation")
+        expectStop(lambda: session.recover("stale", "RETIRE 4"), "Reservation changed")
+        with patch.object(w.eth, "get_transaction_count", side_effect=lambda a,b: 5 if b=="pending" else (4 if a==TREASURY else 0)):
+            expectStop(lambda: session.recover(ref, "RETIRE 4"), "Treasury nonce changed")
+        occupied.add(m["addresses"]["factory"])
+        expectStop(lambda: session.recover(ref, "RETIRE 4"), "Occupied address")
+        occupied.remove(m["addresses"]["factory"])
+        with patch.dict(session.state["pending"], hash="0x" + "11"*32):
+            expectStop(lambda: session.recover(ref, "RETIRE 4"), "hash was recorded")
+        require(path.read_bytes() == original, "Failed recovery changed the journal.")
+        require(session.recover(ref, "RETIRE 4")["status"] == "retired", "Expected explicit retirement.")
+        reopened = SeedSession(path.parent, w, {})
+        entry, = reopened.state["retirements"]
+        require(reopened.state["pending"] is None and reopened.state["confirmed"] == confirmed
+                and entry["attempt"] == attempt and entry["observation"]["pendingNonce"] == 4
+                and entry["outcome"] == "unknown", "Retirement lost evidence.")
+        expectStop(lambda: reopened.recover(ref, "RETIRE 4"), "Reservation changed")
+        reopened.report(attempt["id"], "0x" + "12"*32)
+        result = reopened.review(4)
+        require(result["status"] == "pending" and result["transactionHash"] == "0x" + "12"*32
+                and result["recoveryRef"] is None and entry["attempt"] == attempt, "Late wallet hash failed to lock retry.")
+        # A late inclusion must match the retired envelope even if a newer attempt quoted different fees.
+        row = rows[3]
+        block = 500
+        txHash = bytes.fromhex("12"*32)
+        blockHash = block.to_bytes(32, "big")
+        tx = AttributeDict(dict(chainId=1301, type=2, nonce=4, to=None, value=0, gas=int(row["gas"],16),
+                                input=bytes.fromhex(row["input"][2:]), maxFeePerGas=attempt["cap"],
+                                maxPriorityFeePerGas=attempt["tip"], hash=txHash, blockHash=blockHash,
+                                **{"from": TREASURY}))
+        receipt = AttributeDict(dict(status=1, transactionHash=txHash, blockNumber=block, blockHash=blockHash))
+        w.eth.get_transaction_receipt.return_value = receipt
+        reopened.state["pending"] = dict(attempt, id="newer-attempt", cap=3_000_000, block=600)
+        with patch("seedSession.findInclusion", return_value=tx) as lookup, patch("seedSession.verifyEffect") as effect, patch("seedSession.paidFee", return_value=10):
+            reopened.reconcile(m, rows)
+            lookup.assert_called_once_with(w, 4, attempt["block"], w.eth.block_number)
+            effect.assert_called_once_with(w, m, 3, receipt)
+        require(len(reopened.state["confirmed"]) == 4 and reopened.state["pending"] is None
+                and not reopened.outstandingAttempts(), "Late inclusion did not reconcile exactly once.")
+    print("PASS explicit recovery, stale confirmation and nonce/occupancy conflicts, restart history and late-response lock.")
 
 
 # Keep the simulation inputs identical; isolate all writable evidence and the impersonated signer.

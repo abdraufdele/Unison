@@ -16,6 +16,7 @@ PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><title>Unison moc
 Leave the reviewed gas, fees and nonce unchanged.</p>
 <button id="connect">Connect MetaMask</button> <button id="review">Review or reconcile</button>
 <pre id="details"></pre><button id="approve" disabled>Request MetaMask approval</button>
+<button id="recover" hidden>Review abandoned request</button>
 <p id="status" role="status">Connect to review the next transaction.</p></main>
 <script src="/seed.js" defer></script></html>"""
 
@@ -76,6 +77,11 @@ def seedServer(session, bundle, port):
                         result = session.review(body["nonce"])
                     elif self.path == "/report" and set(body) == {"id","outcome"}:
                         result = session.report(body["id"], body["outcome"])
+                    elif self.path == "/recovery-review" and set(body) == {"ref"}:
+                        result = session.recover(body["ref"])
+                    elif (self.path == "/retire" and set(body) == {"ref", "confirmation"}
+                          and isinstance(body["confirmation"], str)):
+                        result = session.recover(body["ref"], body["confirmation"])
                     else:
                         return self.reply(400, b"{}")
             except Exception as exc:
