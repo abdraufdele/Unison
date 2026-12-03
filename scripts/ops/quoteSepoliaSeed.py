@@ -59,6 +59,11 @@ def quoteSeed(path):
     w = Web3(OperatorRpc(c["rpc"], request_kwargs={"timeout": 15, "allow_redirects": False},
                          exception_retry_configuration=None))
     checkNetwork(w, c)
+    return quoteRemaining(w, m, txs)
+
+
+# Price only the supplied outstanding rows at one canonical block, using the same fee assumptions.
+def quoteRemaining(w, m, txs):
     b = w.eth.get_block("latest")
     tip = w.eth.max_priority_fee
     cap = 2 * b.baseFeePerGas + tip
@@ -73,7 +78,9 @@ def quoteSeed(path):
     gas = sum(row["gasLimit"] for row in rows)
     l1 = sum(row["l1DataWei"] for row in rows)
     try:
-        operatorFee = sum(readFee(w, b.number, "getOperatorFee(uint256)", "uint256", row["gasLimit"]) for row in rows)
+        for row in rows:
+            row["operatorFeeWei"] = readFee(w, b.number, "getOperatorFee(uint256)", "uint256", row["gasLimit"])
+        operatorFee = sum(row["operatorFeeWei"] for row in rows)
     except (ValueError, Web3Exception, OSError):
         operatorFee = None
     sender = m["treasury"]

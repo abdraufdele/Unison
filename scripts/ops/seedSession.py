@@ -1,0 +1,250 @@
+"""Admission and durable receipt reconciliation for the single reviewed MetaMask seed."""
+import hashlib
+import json
+import os
+import secrets
+import re
+from tempfile import NamedTemporaryFile
+
+from web3 import Web3
+
+from deployment import saveJournal, validateDeploymentBindings, verifyConstruction, wire
+from environment import ROOT, checkNetwork, contract, endpointId, require, verifyRuntime
+from quoteSepoliaSeed import loadPlan, planDigest, quoteRemaining, readFee
+
+DIRECTORY = ROOT / ".local/ops/sepolia-release-plan-y6fYXW"
+DIGEST = "1a2a2c12785a854e564239f316cd8873ba05be24b655da791f444a6f0525fcb9"
+MANIFEST = "9eb10ed10a2b36c3e687c058f45232e3ea54dcd1cfb70b6ba6becad42f1c6d9f"
+TREASURY = "0x8e1ab2E805Ef3CC7941Ee9009a9461e5FB039b25"
+LIMIT = 10**15
+CREATED = (("token1",), ("token0",), ("adapter",), ("factory",), ("vault", "quote"), ("escrow",), ("hook",), (), ())
+PURPOSE = ("Deploy compensation token B", "Deploy principal token A", "Deploy manual reference",
+           "Deploy hook installer", "Deploy agreement vault and quote helper", "Deploy compensation escrow",
+           "Install permission-bound hook", "Publish draft revision two", "Initialize fixed-fee mock pool")
+
+
+# Bind both retained artifacts to the reviewed public session, including its predictions and parties.
+def checkedPlan(directory):
+    path = directory / "seed.json"
+    require(hashlib.sha256(path.read_bytes()).hexdigest() == MANIFEST, "Seed manifest changed.")
+    require(hashlib.sha256((directory / "unsigned-plan.json").read_bytes()).hexdigest() == DIGEST,
+            "Unsigned plan changed.")
+    manifest, rows = loadPlan(path)
+    require(planDigest(rows) == DIGEST and manifest["treasury"] == TREASURY, "Forge plan differs from review.")
+    return manifest, rows
+
+
+# Locate a mined sender nonce even if the browser never returned the transaction hash.
+def findInclusion(w, nonce, start, head):
+    if w.eth.get_transaction_count(TREASURY, head) <= nonce:
+        return None
+    while start < head:
+        middle = (start + head) // 2
+        if w.eth.get_transaction_count(TREASURY, middle) > nonce:
+            head = middle
+        else:
+            start = middle + 1
+    for tx in w.eth.get_block(head, full_transactions=True).transactions:
+        if tx["from"] == TREASURY and tx.nonce == nonce:
+            return tx
+    raise ValueError("Consumed nonce has no attributable transaction. Inspect the journal.")
+
+
+# Compare each included envelope to the one issued for this attempt, including wallet-editable fees.
+def verifyEnvelope(tx, row, attempt):
+    require(tx["from"] == TREASURY and tx.chainId == 1301 and tx.type == 2
+            and tx.nonce == int(row["nonce"], 16) and tx.value == 0 and tx.gas == int(row["gas"], 16)
+            and (tx.to or "").lower() == (row["to"] or "").lower()
+            and Web3.to_hex(tx.input) == row["input"] and not tx.get("accessList")
+            and tx.maxFeePerGas == attempt["cap"] and tx.maxPriorityFeePerGas == attempt["tip"],
+            "Mined transaction differs from the reviewed request. Stop for inspection.")
+
+
+# Account for execution, receipt L1 data and the operator charge at the inclusion block.
+def paidFee(w, receipt):
+    require("l1Fee" in receipt, "Receipt lacks the L1 fee. The next approval is locked.")
+    fee = receipt["l1Fee"]
+    l1 = int(fee, 16) if isinstance(fee, str) else fee
+    operator = readFee(w, receipt.blockNumber, "getOperatorFee(uint256)", "uint256", receipt.gasUsed)
+    return receipt.gasUsed * receipt.effectiveGasPrice + l1 + operator
+
+
+# Verify runtime and transaction-specific effects at canonical inclusion before releasing the next nonce.
+def verifyEffect(w, m, index, receipt):
+    block = receipt.blockNumber
+    a = m["addresses"]
+    roles = CREATED[index]
+    if index < 6:
+        require(receipt.contractAddress == a[roles[0]], "Unexpected CREATE address.")
+    for role in roles:
+        if role == "vault":
+            # createdAt and cutoff are immutable and depend on the actual inclusion timestamp.
+            verifyRuntime(w, "AgreementVault", a[role])
+        else:
+            require(Web3.to_hex(Web3.keccak(w.eth.get_code(a[role], block))) == m["predictedRuntimeHashes"][role],
+                    "Unexpected deployed runtime for " + role)
+    if index < 2:
+        token = contract(w, "DemoToken", a[roles[0]]).functions
+        require(token.balanceOf(TREASURY).call(block_identifier=block) == 10_000_000_000, "Mock inventory mismatch.")
+    if index == 2:
+        require(contract(w, "DemoReference", a["adapter"]).functions.publisher().call(block_identifier=block)
+                == TREASURY, "Reference publisher mismatch.")
+    if index in (4, 7):
+        v = contract(w, "AgreementVault", a["vault"]).functions
+        terms = v.currentTerms().call(block_identifier=block)
+        require(terms.treasury == TREASURY and terms.manager == m["manager"] and terms.chainId == 1301
+                and Web3.to_hex(terms.agreementId) == m["runId"] and terms.revision == (1 if index == 4 else 2)
+                and v.state().call(block_identifier=block) == 0, "Draft identity or revision mismatch.")
+        if index == 7:
+            require(list(terms.bindings) == [a[k] for k in ("core","token0","token1","hook","escrow","adapter","adapter")],
+                    "Published custody bindings mismatch.")
+    if index == 5:
+        escrow = contract(w, "CompensationEscrow", a["escrow"]).functions
+        require([fn().call(block_identifier=block) for fn in
+                 (escrow.vault, escrow.treasuryRecipient, escrow.managerRecipient, escrow.paymentToken)]
+                == [a["vault"], TREASURY, m["manager"], a["token1"]], "Escrow custody mismatch.")
+    if index == 6:
+        hook = contract(w, "ServiceHook", a["hook"]).functions
+        require(hook.vault().call(block_identifier=block) == a["vault"]
+                and hook.poolManager().call(block_identifier=block) == a["core"]
+                and int(a["hook"],16) & 0x3fff == 0x840, "Hook ownership or permissions mismatch.")
+    if index == 8:
+        key = [a["token0"], a["token1"], 3000, 60, a["hook"]]
+        pool = Web3.keccak(w.codec.encode(["address","address","uint24","int24","address"], key))
+        event = Web3.keccak(text="Initialize(bytes32,address,address,uint24,int24,address,uint160,int24)")
+        logs = [log for log in receipt.logs if log.address == a["core"] and log.topics[:2] == [event, pool]]
+        require(len(logs) == 1 and w.codec.decode(["uint24","int24","address","uint160","int24"], logs[0].data)
+                == (3000, 60, a["hook"].lower(), 2**96, 0), "Missing expected pool initialization.")
+
+
+class SeedSession:
+    # The launcher holds one process lock and serializes requests for this journal.
+    def __init__(self, directory, w, config):
+        self.directory, self.w, self.config = directory, w, config
+        self.path = directory / "metamask-progress.json"
+        checkedPlan(directory)
+        self.state = json.loads(self.path.read_text()) if self.path.exists() else {
+            "digest": DIGEST, "confirmed": [], "pending": None, "rejections": []}
+        require(self.state["digest"] == DIGEST, "Journal belongs to a different plan.")
+
+    # Sync the file and directory before returning any request that can reach a wallet.
+    def persist(self):
+        with NamedTemporaryFile(mode="w", dir=self.directory, prefix=".seed-progress-", delete=False) as f:
+            json.dump(self.state, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(f.name, self.path)
+        fd = os.open(self.directory, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    # Revalidate earlier blocks and recover one uncertain inclusion by sender and nonce.
+    def reconcile(self, m, rows):
+        w, confirmed = self.w, self.state["confirmed"]
+        for item in confirmed:
+            r = item["receipt"]
+            require(Web3.to_hex(w.eth.get_block(r["blockNumber"]).hash) == r["blockHash"],
+                    "A previously verified receipt was reorganized. Stop for inspection.")
+        attempt = self.state["pending"]
+        if attempt is None:
+            return
+        i = len(confirmed)
+        tx = findInclusion(w, i + 1, attempt["block"], w.eth.block_number)
+        if tx is None:
+            return
+        verifyEnvelope(tx, rows[i], attempt)
+        require(not attempt.get("hash") or Web3.to_hex(tx.hash) == attempt["hash"], "Wallet hash was replaced.")
+        r = w.eth.get_transaction_receipt(tx.hash)
+        require(r.status == 1 and r.transactionHash == tx.hash and r.blockHash == tx.blockHash
+                and w.eth.get_block(r.blockNumber).hash == r.blockHash, "Reverted or noncanonical receipt.")
+        verifyEffect(w, m, i, r)
+        runtimes = {k: Web3.to_hex(Web3.keccak(w.eth.get_code(m["addresses"][k], r.blockNumber))) for k in CREATED[i]}
+        item = dict(receipt=wire(r), paidWei=paidFee(w, r), runtimes=runtimes, step="install hook" if i==6 else PURPOSE[i])
+        require(w.eth.get_block(r.blockNumber).hash == r.blockHash, "Receipt changed during verification.")
+        self.state["confirmed"] = [*confirmed, item]
+        self.state["pending"] = None
+        self.persist()
+
+    # Write a separate mined record only after the existing whole-deployment verifiers pass.
+    def complete(self, m):
+        w = self.w
+        receipts = [dict(step=item["step"], receipt=item["receipt"]) for item in self.state["confirmed"]]
+        b = w.eth.get_block(receipts[-1]["receipt"]["blockNumber"])
+        runtime = {k: dict(bytes=len(code), keccak256=Web3.to_hex(Web3.keccak(code)))
+                   for k, addr in m["addresses"].items() for code in [w.eth.get_code(addr, b.number)]}
+        m.update(mode="broadcast", receipts=receipts, anchor=dict(number=b.number, hash=b.hash.hex()),
+                 runtime=runtime, coreHash=runtime["core"]["keccak256"], endpointId=endpointId(self.config),
+                 termsHash=Web3.to_hex(contract(w, "AgreementVault", m["addresses"]["vault"]).functions
+                                       .termsHash().call(block_identifier=b.number)))
+        validateDeploymentBindings(w, self.config, m)
+        verifyConstruction(w, m)
+        m["status"] = "complete"
+        saveJournal(self.directory / "seed-mined.json", m)
+
+    # Reprice all outstanding rows, verify every prediction, and reserve exactly one reviewed nonce.
+    def review(self, reserve=None):
+        m, rows = checkedPlan(self.directory)
+        w = self.w
+        checkNetwork(w, self.config)
+        self.reconcile(m, rows)
+        confirmed = self.state["confirmed"]
+        i = len(confirmed)
+        paid = sum(r["paidWei"] for r in confirmed)
+        base = dict(confirmed=i, paid=str(paid), account=TREASURY, digest=DIGEST)
+        if self.state["pending"]:
+            return dict(base, status="pending", nonce=i+1)
+        if i == len(rows):
+            self.complete(m)
+            return dict(base, status="complete")
+        q = quoteRemaining(w, m, rows[i:])
+        block = q["block"]
+        expected = {role: hashValue for r in confirmed for role, hashValue in r["runtimes"].items()}
+        for roles in CREATED:
+            for role in roles:
+                addr = m["addresses"][role]
+                code = w.eth.get_code(addr, block)
+                if role in expected:
+                    require(Web3.to_hex(Web3.keccak(code)) == expected[role], "Confirmed runtime changed: " + role)
+                else:
+                    require(not code and w.eth.get_transaction_count(addr, block) == 0, "Occupied address: " + role)
+        require(q["totalAtCapWei"] is not None and paid + q["totalAtCapWei"] <= LIMIT, "Remaining fees exceed budget or are unknown.")
+        require(q["simulatedSenderBalanceWei"] >= q["totalAtCapWei"], "Treasury balance is insufficient.")
+        require(q["observedSenderNonce"] == q["pendingSenderNonce"] == w.eth.get_transaction_count(TREASURY, "pending")
+                == i + 1, "Treasury nonce conflict. Inspect prior transactions.")
+        require(Web3.to_hex(w.eth.get_block(block).hash) == q["blockHash"], "Fee observation was reorganized.")
+        row = rows[i]
+        fee = q["rows"][0]
+        single = fee["gasLimit"] * q["feeCapWei"] + fee["operatorFeeWei"] + fee["l1DataWei"]
+        result = dict(base, status="ready", purpose=PURPOSE[i], nonce=i+1, target=row["to"] or m["addresses"][CREATED[i][0]],
+                      create=row["to"] is None, gas=int(row["gas"],16), fee=str(single), remaining=str(q["totalAtCapWei"]),
+                      projected=str(paid+q["totalAtCapWei"]), block=block, blockHash=q["blockHash"],
+                      cap=q["feeCapWei"], tip=q["sampledTipWei"])
+        if reserve is not None:
+            require(reserve == i+1, "Review changed. Read the next transaction before approving.")
+            attempt = dict(id=secrets.token_hex(16), nonce=i+1, block=block, cap=result["cap"], tip=result["tip"])
+            self.state["pending"] = attempt
+            self.persist()
+            result.update(id=attempt["id"], tx=dict(chainId="0x515", type="0x2", nonce=row["nonce"], value="0x0",
+                          gas=row["gas"], data=row["input"], **{"from": TREASURY},
+                          maxFeePerGas=hex(attempt["cap"]), maxPriorityFeePerGas=hex(attempt["tip"])))
+            if row["to"]:
+                result["tx"]["to"] = row["to"]
+        return result
+
+    # Only an explicit wallet rejection can withdraw an unseen intent. All ambiguous responses stay locked.
+    def report(self, key, outcome):
+        attempt = self.state["pending"]
+        require(attempt and secrets.compare_digest(key, attempt["id"]), "This wallet request is no longer current.")
+        if outcome == "rejected":
+            require(not attempt.get("hash") and self.w.eth.get_transaction_count(TREASURY,"pending") == attempt["nonce"],
+                    "Pending nonce changed. Reconcile before retrying.")
+            self.state["rejections"].append(attempt)
+            self.state["pending"] = None
+        else:
+            require(isinstance(outcome, str) and re.fullmatch(r"0x[0-9a-fA-F]{64}", outcome)
+                    and attempt.get("hash", outcome)==outcome, "Invalid wallet hash.")
+            attempt["hash"] = outcome
+        self.persist()
+        return {"status": "recorded"}
