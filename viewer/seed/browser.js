@@ -1,9 +1,10 @@
-import { createWalletClient, custom, formatEther, getAddress } from 'viem'
+import { createWalletClient, custom, formatEther } from 'viem'
 
 const treasury = '0x8e1ab2E805Ef3CC7941Ee9009a9461e5FB039b25'
 // Locate controls in the fixed seed page.
 const byId = id => document.getElementById(id)
 let provider, wallet, review, busy = false, generation = 0
+let lastChange = ''
 const wallets = new Set()
 window.addEventListener('eip6963:announceProvider', ({detail}) => {
   if (detail?.info?.rdns === 'io.metamask') wallets.add(detail.provider)
@@ -18,21 +19,32 @@ async function api(path, body) {
   return result
 }
 
-// Remove a review when the wallet identity or network changes, including during a slow RPC call.
-function invalidate() {
+// The first exposed account is the signer. Extra accounts and address casing do not change that identity.
+function hasTreasury(accounts) {
+  return Array.isArray(accounts) && typeof accounts[0] === 'string' && accounts[0].toLowerCase() === treasury.toLowerCase()
+}
+
+// Compare the provider's hexadecimal chain quantity to chain 1301.
+function onSepolia(chainId) {
+  return typeof chainId === 'string' && /^0x0*515$/i.test(chainId)
+}
+
+// Remember even a transient departure so returning to the treasury cannot revive an in-flight review.
+function invalidate(reason) {
   generation++
+  lastChange = reason
   review = undefined
   byId('approve').disabled = true
   byId('details').textContent = ''
-  byId('status').textContent = 'Wallet changed. Review the account, network and next transaction again.'
+  byId('status').textContent = reason + ' Review the account, network and next transaction again.'
 }
 
 // Verify the selected account and network directly through the same provider that will receive the request.
 async function identity() {
   if (!wallet) throw Error('Connect MetaMask first.')
   const accounts = await wallet.request({method:'eth_accounts'})
-  if (!accounts.length || getAddress(accounts[0]) !== treasury) throw Error('Select the reviewed treasury account in MetaMask.')
-  if (await wallet.request({method:'eth_chainId'}) !== '0x515') throw Error('Switch MetaMask to Unichain Sepolia (1301).')
+  if (!hasTreasury(accounts)) throw Error('Select the reviewed treasury account in MetaMask.')
+  if (!onSepolia(await wallet.request({method:'eth_chainId'}))) throw Error('Switch MetaMask to Unichain Sepolia (1301).')
 }
 
 // Retain the selected injected provider; connecting alone cannot prompt for a transaction.
@@ -42,7 +54,13 @@ async function connect() {
     provider = [...wallets][0] || (window.ethereum?.isMetaMask && window.ethereum)
     if (!provider) throw Error('Open this page in the browser profile with MetaMask installed.')
     wallet = createWalletClient({transport: custom(provider, {retryCount:0})})
-    for (const event of ['accountsChanged','chainChanged','disconnect']) provider.on(event, invalidate)
+    provider.on('accountsChanged', accounts => {
+      if (!hasTreasury(accounts)) invalidate('MetaMask reported a different or unavailable account.')
+    })
+    provider.on('chainChanged', chainId => {
+      if (!onSepolia(chainId)) invalidate('MetaMask reported a different or unavailable network.')
+    })
+    provider.on('disconnect', () => invalidate('MetaMask reported a disconnect.'))
   }
   await wallet.request({method:'eth_requestAccounts'})
   await identity()
@@ -75,7 +93,7 @@ async function refresh() {
   await identity()
   const result = await api('/review', {})
   await identity()
-  if (epoch !== generation) throw Error('Wallet changed during review.')
+  if (epoch !== generation) throw Error('Wallet changed during review. ' + lastChange)
   display(result)
   if (result.status === 'ready') review = result
 }
