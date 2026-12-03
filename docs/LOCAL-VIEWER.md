@@ -122,7 +122,7 @@ The adapter’s IPC transport admits historical reads, tracing, gas estimation a
 
 The hosted Sepolia route uses an authenticated TLS proxy, one admitted group per origin, a protected backend socket, bounded requests and a durable per-agreement journal. Review the host, TLS, access provisioning and backup configuration before a real session. Public deployment, extension compatibility and independent human acceptance require their own evidence.
 
-For the ambiguous-receipt regression, run `python3 -B -u scripts/ops/checkWalletLifecycle.py --attribution-only`. The fixture mines an acceptance and a sibling transaction touching the treasury in one block. The check reopens the journal and verifies that the original hash remains pending and another submission stays blocked.
+Run `python3 -B -u scripts/ops/checkWalletLifecycle.py --attribution-only` to check receipt reconciliation. For successful direct consent, the coordinator matches the canonical call and the vault's transaction-specific `PartyAccepted` event, then checks the party's accepted revision and terms hash at inclusion. The fixture verifies that a missing event keeps the request locked and that complete consent evidence resolves it even when sibling traces are unavailable. A separate cancellation with ambiguous block-end effects stays locked across restart and retry.
 
 ## Start, inspect and stop
 

@@ -65,19 +65,22 @@ def checkAmbiguousReceipt(w, folder):
         return operator.handle(dict(command=name, actor=actor, context=operator.context(), **args))
 
     command("open", vault=seed["addresses"]["vault"])
-    review = command("review", kind="accept", inputs={})["review"]
-    intent = command("intent", id=review["id"])
-    w.manager.request_blocking("evm_setAutomine", [False])
-    try:
-        txHash = w.eth.send_transaction(intent["tx"])
-        # The sibling touches a watched treasury address. Parent-to-block changes cannot be attributed in isolation.
-        sibling = w.eth.send_transaction({"from": w.eth.accounts[8], "to": actor, "value": 0, "gas": 21000})
-        w.manager.request_blocking("evm_mine", [])
-    finally:
-        w.manager.request_blocking("evm_setAutomine", [True])
-    receipt = w.eth.get_transaction_receipt(txHash)
-    require(receipt.status and receipt.blockHash == w.eth.get_transaction_receipt(sibling).blockHash,
-            "Expected both transactions in the same canonical block.")
+    # Mine one reviewed call beside a transfer touching the watched treasury in the same disposable block.
+    def mineWithSibling(kind):
+        review = command("review", kind=kind, inputs={})["review"]
+        intent = command("intent", id=review["id"])
+        w.manager.request_blocking("evm_setAutomine", [False])
+        try:
+            txHash = w.eth.send_transaction(intent["tx"])
+            sibling = w.eth.send_transaction({"from": w.eth.accounts[8], "to": actor, "value": 0, "gas": 21000})
+            w.manager.request_blocking("evm_mine", [])
+        finally:
+            w.manager.request_blocking("evm_setAutomine", [True])
+        receipt = w.eth.get_transaction_receipt(txHash)
+        require(receipt.status and receipt.blockHash == w.eth.get_transaction_receipt(sibling).blockHash,
+                "Expected both transactions in the same canonical block.")
+        return review, intent, txHash
+
     originalRpc = operator.w.manager.request_blocking
 
     # A provider can serve a successful receipt but deny the one sibling trace required to assign its effects.
@@ -86,6 +89,25 @@ def checkAmbiguousReceipt(w, folder):
             raise ConnectionError("Historical trace unavailable.")
         return originalRpc(method, *args, **kwargs)
 
+    _, consent, accepted = mineWithSibling("accept")
+    with patch("walletActions.events", return_value=[]):
+        try:
+            command("submitted", ticket=consent["ticket"], hash="0x" + accepted.hex())
+        except ValueError as error:
+            require("Consent evidence differs" in str(error), "Wrong missing consent event outcome.")
+        else:
+            raise AssertionError("Consent verified without its receipt event.")
+        saved = json.loads(path.read_text())
+        require(saved["pending"]["hash"] == "0x" + accepted.hex() and not saved["history"],
+                "Missing consent evidence lost its lock.")
+    with patch.object(operator.w.manager, "request_blocking", side_effect=missingTrace):
+        operator.handle(dict(command="status", actor=actor))
+    saved = json.loads(path.read_text())
+    history = saved["history"]
+    require(saved["pending"] is None and len(history) == 1 and history[0]["result"] == "confirmed"
+            and history[0]["hash"] == "0x" + accepted.hex(), "Receipt-local direct consent was not attributed.")
+
+    review, intent, txHash = mineWithSibling("cancel")
     with patch.object(operator.w.manager, "request_blocking", side_effect=missingTrace):
         try:
             command("submitted", ticket=intent["ticket"], hash="0x" + txHash.hex())
@@ -97,7 +119,7 @@ def checkAmbiguousReceipt(w, folder):
         require(summary["incomplete"] and summary["pending"] and not summary["actions"]
                 and summary["pendingHash"] == "0x" + txHash.hex(), "Missing trace did not produce a locked incomplete status.")
     saved = json.loads(path.read_text())
-    require(saved["pending"]["hash"] == "0x" + txHash.hex() and not saved["history"], "Unknown effect was marked complete.")
+    require(saved["pending"]["hash"] == "0x" + txHash.hex() and saved["history"] == history, "Unknown effect was marked complete.")
     for name, args in (("submitted", dict(ticket=intent["ticket"], hash="0x" + txHash.hex())), ("intent", dict(id=review["id"]))):
         try:
             command(name, **args)
@@ -106,7 +128,7 @@ def checkAmbiguousReceipt(w, folder):
         else:
             raise AssertionError("Ambiguous transaction attributed.")
         saved = json.loads(path.read_text())
-        require(saved["pending"]["hash"] == "0x" + txHash.hex() and not saved["history"]
+        require(saved["pending"]["hash"] == "0x" + txHash.hex() and saved["history"] == history
                 and saved["review"]["id"] == review["id"], "Ambiguous receipt lost its pending evidence.")
         operator.fileLock.close()
         operator = WalletOperator(ipc, seed, path)

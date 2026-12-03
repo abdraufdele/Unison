@@ -731,3 +731,11 @@ The remaining demo sequence is:
 3. Treasury publishes the manual parity observation and activates with an observation no more than 60 seconds old, before **2026-12-04 14:43:28 UTC**.
 4. Observe the matching, sufficiently liquid, in-range position covering the required band. Only qualifying chain seconds earn compensation during the 300-second period. The treasury may terminate early or anyone may finalize expiry.
 5. Treasury exits remaining liquidity and withdraws idle assets. Independently, claim earned B for the manager and refund only unearned B to treasury, preserving any unpaid earned reserve. Export and independently check the statement.
+
+### Treasury consent confirmed on Unichain Sepolia
+
+Treasury nonce 10 succeeded at index 1 in block 69473308. The canonical transaction matched the reviewed sender, vault, zero value and exact revision-2 `accept(bytes32)` calldata. Its receipt contained the vault's matching `PartyAccepted` event. Treasury's accepted revision changed from 0 at the parent block to 2 at inclusion, with the reviewed terms hash. [Canonical consent transaction](https://sepolia.uniscan.xyz/tx/0xecf13a7ed57892260f6382943eb98a7664aa80312aa9d7712b7a2d9056a7486b)
+
+The coordinator had requested a trace for the block's other transaction before checking consent. It now verifies successful direct consent using its own inclusion, call, event and historical contract reads. The running loopback coordinator reconciled the retained journal through its normal status route and recorded nonce 10 as confirmed. The focused attribution regression passed, including a missing event and an ambiguous cancellation that remains locked across restart. Safe and custody reconciliation retain their existing checks.
+
+Manager consent remains outstanding. The manager's exact consent simulated successfully at nonce 0. At block 69474300 the manager held 0.01 test ETH. The estimate was 97,966 gas, with a wallet gas limit of 122,457. At the sampled fee cap, including estimated L1 data and operator fees, this projected 0.000001857341403402 test ETH. The next step is for the independent manager to connect to the running app, open **Accept this revision** and review revision 2 before the cutoff.

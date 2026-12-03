@@ -200,6 +200,31 @@ def reviewFields(review):
     return review
 
 
+# Attribute direct consent to the vault's own receipt event and verify the accepted revision at inclusion.
+def verifyDirectConsent(w, m, review, receipt, block):
+    party = review["sender"]
+    vault = contract(w, "AgreementVault", m["addresses"]["vault"])
+    revision = int(review["revision"])
+    digest = Web3.to_bytes(hexstr=review["termsHash"])
+    calldata = vault.functions.accept(digest)._encode_transaction_data()
+    index = receipt.transactionIndex
+    require(block.hash == receipt.blockHash and 0 <= index < len(block.transactions)
+            and block.transactions[index] == receipt.transactionHash, "Consent receipt is not canonically included.")
+    tx = w.eth.get_transaction(receipt.transactionHash)
+    require(tx.hash == receipt.transactionHash and tx.blockHash == block.hash and tx.transactionIndex == index
+            and tx.chainId == review["chainId"] == m["chainId"] and tx.nonce == review["nonce"]
+            and tx["from"] == party and party in (m["treasury"], m["manager"])
+            and tx.to == review["vault"] == vault.address and tx.value == 0 and Web3.to_hex(tx.input) == calldata,
+            "Mined consent differs from the reviewed call.")
+    expected = dict(party=party, revision=revision, termsHash=digest)
+    accepted = vault.functions.treasuryAcceptedRevision if party == m["treasury"] else vault.functions.managerAcceptedRevision
+    require(events(vault.events.PartyAccepted, receipt, vault.address) == [expected]
+            and accepted().call(block_identifier=block.number) == revision
+            and vault.functions.termsHash().call(block_identifier=block.number) == digest,
+            "Consent evidence differs from the reviewed revision.")
+    require(w.eth.get_block(block.number).hash == block.hash, "Consent receipt block changed.")
+
+
 # Attribute a mined operation to its reviewed envelope, branching on the actual Safe inner result first.
 def confirmEffects(w, c, m, review, receipt):
     block = w.eth.get_block(receipt.blockNumber)
@@ -210,6 +235,9 @@ def confirmEffects(w, c, m, review, receipt):
             del package["kind"]
         outcome = verifyReceipt(w, m, package, receipt)["outcome"]
         return "confirmed" if outcome == "success" else outcome
+    if kind == "accept" and "transaction" not in review and receipt.status == 1:
+        verifyDirectConsent(w, m, review, receipt, block)
+        return "confirmed"
     checkSiblings(w, m, block, receipt)
     outcome = "success" if receipt.status else "outer-revert"
     if "transaction" in review:
@@ -229,12 +257,6 @@ def confirmEffects(w, c, m, review, receipt):
             require(before == after, "Failed transaction changed custody.")
         elif kind in ACTIONS:
             verifyFunding(w, m, review, receipt, before, after)
-        elif kind == "accept":
-            party = m["treasury"] if "transaction" in review else review["sender"]
-            getConsent = v.functions.managerAcceptedRevision if party == m["manager"] else v.functions.treasuryAcceptedRevision
-            require(events(v.events.PartyAccepted, receipt, v.address) == [dict(party=party, revision=int(review["revision"]),
-                    termsHash=Web3.to_bytes(hexstr=review["termsHash"]))] and getConsent().call(block_identifier=n) ==
-                    int(review["revision"]), "Consent evidence differs from the reviewed revision.")
         elif kind == "revise":
             terms = v.functions.currentTerms().call(block_identifier=n)
             newAdapter = review["inputs"]["adapter"]
