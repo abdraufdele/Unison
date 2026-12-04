@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { formatUnits, zeroHash } from 'viem'
 import { deployment, snapshot, ReadIssue, type Snapshot } from './read'
 import { DemoControls } from './controls'
 import { AgreementStatement } from './statement'
 import './style.css'
+
+const WalletPage = lazy(() => import('./wallet').then(module => ({default: module.WalletPage})))
 
 const report =
   'https://github.com/abdraufdele/Unison/blob/a11c24b5ba413ee101c9807c465df746394838c9/docs/M6-COMPARISON.md'
@@ -249,6 +251,7 @@ function App() {
           <a className="brand" href="#main">
             <i aria-hidden="true">∪</i>Unison
           </a>
+          <a href="/wallet">Wallet workspace</a>
           <span className="network">
             Local Anvil <b>·</b> Mock assets
           </span>
@@ -305,4 +308,5 @@ function App() {
     </>
   )
 }
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(location.pathname.replace(/\/$/,'') === '/wallet' ?
+  <Suspense fallback={<p role="status">Loading wallet workspace…</p>}><WalletPage /></Suspense> : <App />)

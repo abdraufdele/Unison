@@ -30,7 +30,7 @@ ACTIONS = set(PARTIES) | {"cancel", "claim", "refund", "finalizeExpiry", "checkp
 
 
 # Validate the deployment and action envelope before constructing a whitelisted ABI call.
-def prepareAction(w, c, m, action, role, termsHash, position, inputs):
+def prepareAction(w, c, m, action, role, termsHash, position, inputs, reviewedTime=None):
     require(action in ACTIONS and role in PARTIES.get(action, BOTH), "unsupported action or actor role")
     a = m["addresses"]
     sender = m[role]
@@ -38,7 +38,7 @@ def prepareAction(w, c, m, action, role, termsHash, position, inputs):
     terms = vault.currentTerms().call()
     current = vault.termsHash().call()
     require(termsHash == Web3.to_hex(current), "expected terms hash no longer current")
-    now = w.eth.get_block("latest").timestamp
+    now = w.eth.get_block(w.eth.default_block).timestamp
     if action in ("add", "remove", "rerange"):
         currentId = vault.positionId().call()
         require(Web3.to_hex(currentId) == position, "expected position no longer current")
@@ -62,10 +62,12 @@ def prepareAction(w, c, m, action, role, termsHash, position, inputs):
             0 < inputs["ttl"] <= terms.parameters.maxExecutionWindow and inputs["liquidity"] > 0,
             "invalid TTL/L",
         )
+        start = now if reviewedTime is None else reviewedTime
+        require(start <= now < start + inputs["ttl"], "Manager review expired. Prepare fresh execution bounds.")
         bounds = (
             current,
-            now,
-            now + inputs["ttl"],
+            start,
+            start + inputs["ttl"],
             *(
                 inputs[k]
                 for k in ("tickLower", "tickUpper", "maxInput0", "maxInput1", "minOutput0", "minOutput1")
@@ -81,7 +83,11 @@ def prepareAction(w, c, m, action, role, termsHash, position, inputs):
         require(set(inputs) == {"adapter", "source"}, "supply the proposed fixture adapter and source")
         adapter = Web3.to_checksum_address(inputs["adapter"])
         source = Web3.to_checksum_address(inputs["source"])
-        verifyRuntime(w, "MockOpeningReferenceAdapter", adapter)
+        if c["network"] == "sepolia" and m.get("fixtureAssets"):
+            require(adapter == a["adapter"], "Only the configured manual parity reference is supported.")
+            verifyRuntime(w, "DemoReference", adapter)
+        else:
+            verifyRuntime(w, "MockOpeningReferenceAdapter", adapter)
         require(source == adapter, "expected fixture source to be the checked adapter")
         return vault.revise([*terms.bindings[:5], adapter, source]), sender
     require(not inputs, "unexpected action parameters")
@@ -138,7 +144,7 @@ def readFunction(w, m, target, function, args):
 # Read the deployment journal's referenced creation receipt, decoded release events and constructor commitment.
 def exportCreation(w, m):
     from web3.logs import DISCARD
-    row, = [row["receipt"] for row in m["receipts"] if row["step"] == "create vault"]
+    row, = [row["receipt"] for row in m["receipts"] if row["step"] == "create vault" or row["receipt"].get("contractAddress") == m["addresses"]["vault"]]
     r = w.eth.get_transaction_receipt(row["transactionHash"])
     tx = w.eth.get_transaction(r.transactionHash)
     require(r.status and tx.blockHash == r.blockHash == w.eth.get_block(r.blockNumber).hash, "unconfirmed creation")
@@ -179,7 +185,7 @@ def exportStatement(w, c, m, version=None):
         b=contract(w, "CustodyToken", a["token1"]),
     )
     head = w.eth.get_block("latest")
-    require(head.number - m["anchor"]["number"] < 128, "outside the bounded statement window")
+    require(head.number - m["anchor"]["number"] < (4096 if c["network"] == "sepolia" and version == 2 else 128), "outside the bounded statement window")
     events = run.v.events.Funded().get_logs(from_block=m["anchor"]["number"], to_block=head.number)
     extended = version == 2 or version is None and ("safeLocal" in m or not events)
     if extended:

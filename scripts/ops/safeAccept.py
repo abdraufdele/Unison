@@ -163,36 +163,57 @@ def checkSiblings(w, m, block, receipt):
     hashes = block.transactions
     require(block.hash == receipt.blockHash and hashes[receipt.transactionIndex] == receipt.transactionHash,
             "receipt is not canonically included")
-    require(len(hashes) <= 64, "inconclusive: block exceeds local trace limit")
+    require(len(hashes) <= 64, "inconclusive: block exceeds trace limit")
     watched = {address.lower() for address in [*m["addresses"].values(), m["treasury"], m["manager"]]}
     for txHash in hashes:
         if txHash == receipt.transactionHash:
             continue
-        require(w.eth.get_transaction(txHash).type in (0, 1, 2, 3), "inconclusive sibling transaction type")
-        try:
-            traces = w.manager.request_blocking("trace_transaction", [Web3.to_hex(txHash)])
-        except (Web3Exception, ValueError, OSError) as error:
-            raise ValueError("inconclusive: local sibling trace unavailable") from error
-        require(traces and len(traces) <= 1024, "inconclusive sibling trace")
-        paths = {tuple(trace["traceAddress"]) for trace in traces if isinstance(trace.get("traceAddress"), list)}
-        require(() in paths and len(paths) == len(traces), "inconclusive sibling call tree")
-        for trace in traces:
-            path = tuple(trace["traceAddress"])
-            children = trace.get("subtraces")
-            require(type(children) is int and 0 <= children < len(traces)
-                    and all((*path, i) in paths for i in range(children))
-                    and trace.get("transactionHash") == Web3.to_hex(txHash)
-                    and trace.get("blockHash") == Web3.to_hex(block.hash), "inconclusive sibling trace identity")
-            required = {"call": ("from", "to"), "create": ("from",), "suicide": ("address", "refundAddress")}
-            kind, action = trace.get("type"), trace.get("action") or {}
-            require(kind in required and all(Web3.is_address(action.get(k)) for k in required[kind]),
-                    "inconclusive sibling effect")
-            result = trace.get("result") or {}
-            require(kind != "create" or trace.get("error") or Web3.is_address(result.get("address")),
-                    "inconclusive created address")
-            touched = [*action.values(), *result.values()]
-            require(not any(isinstance(value, str) and value.lower() in watched for value in touched),
-                    "inconclusive: sibling touches agreement accounts")
+        checkSiblingTrace(w, block, txHash, watched, m.get("network") == "sepolia")
+
+
+# Require a complete transaction- and block-bound trace before attributing block-end state to another call.
+def checkSiblingTrace(w, block, txHash, watched, sepolia):
+    sibling = w.eth.get_transaction(txHash)
+    supported = (0, 1, 2, 3, 126) if sepolia else (0, 1, 2, 3)
+    require(sibling.type in supported and sibling.blockHash == block.hash and sibling.hash == txHash,
+            "inconclusive sibling transaction type or inclusion")
+    if sibling.type == 126:
+        require(sibling["from"].lower() not in watched, "inconclusive deposit touches a watched account")
+    try:
+        traces = w.manager.request_blocking("trace_transaction", [Web3.to_hex(txHash)])
+    except (Web3Exception, ValueError, OSError) as error:
+        raise ValueError("inconclusive: sibling trace unavailable") from error
+    require(traces and len(traces) <= 1024, "inconclusive sibling trace")
+    paths = {tuple(trace["traceAddress"]) for trace in traces if isinstance(trace.get("traceAddress"), list)}
+    require(() in paths and len(paths) == len(traces), "inconclusive sibling call tree")
+    for trace in traces:
+        path = tuple(trace["traceAddress"])
+        children = trace.get("subtraces")
+        require(type(children) is int and 0 <= children < len(traces)
+                and all((*path, i) in paths for i in range(children))
+                and trace.get("transactionHash") == Web3.to_hex(txHash)
+                and trace.get("blockHash") == Web3.to_hex(block.hash), "inconclusive sibling trace identity")
+        required = {"call": ("from", "to"), "create": ("from",), "suicide": ("address", "refundAddress")}
+        kind, action = trace.get("type"), trace.get("action") or {}
+        require(kind in required and all(Web3.is_address(action.get(k)) for k in required[kind]),
+                "inconclusive sibling effect")
+        result = trace.get("result") or {}
+        require(kind != "create" or trace.get("error") or Web3.is_address(result.get("address")),
+                "inconclusive created address")
+        touched = [*action.values(), *result.values()]
+        require(not any(isinstance(value, str) and value.lower() in watched for value in touched),
+                "inconclusive: sibling touches agreement accounts")
+
+
+# Isolate the financial action from every sibling before using block-end custody or Safe nonce evidence.
+def isolateMovement(w, terms, block, receipt):
+    if len(block.transactions) == 1:
+        require(receipt.transactionHash == block.transactions[0] and receipt.blockHash == block.hash, "Wrong movement inclusion.")
+        return
+    require(terms.chainId == 1301, "Cannot isolate transfers in a multi-transaction block.")
+    context = dict(network="sepolia", treasury=terms.treasury, manager=terms.manager,
+                   addresses=dict(vault=terms.vault, **terms.bindings._asdict()))
+    checkSiblings(w, context, block, receipt)
 
 
 # Reconcile canonical inclusion, exact outer input, Safe outcome, acceptance event, nonce and token custody.

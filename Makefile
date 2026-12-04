@@ -73,6 +73,7 @@ viewer-preview: ## Viewer | Serve the built viewer on loopback until interrupted
 	npm --prefix viewer run preview
 artifacts: build ## Viewer | Validate generated read ABI and source/build identity.
 	$(PY) scripts/viewer/artifacts.py --check
+	$(PY) scripts/viewer/walletArtifacts.py --check
 demo: ## Viewer | Launch the existing identity-bound interactive local demo.
 	$(PY) -u scripts/viewer/demo.py
 statements: ## Viewer | Run isolated browser statement scenarios (requires preview and CHROMIUM_PATH).
@@ -219,3 +220,19 @@ check-trade-preview: ## Checks | Compare the read-only trade preview with pinned
 export STATEMENT CHAIN VAULT DEPLOYMENT_BLOCK DEPLOYMENT_HASH AS_OF_HASH HUMAN
 verify-invoice: ## Interaction | Independently verify a v1/v2 statement using UNISON_INVOICE_RPC and a trusted creation anchor.
 	@$(PY) scripts/ops/verifyInvoice.py --statement "$$STATEMENT" --chain "$$CHAIN" --vault "$$VAULT" --deployment-block "$$DEPLOYMENT_BLOCK" --deployment-hash "$$DEPLOYMENT_HASH" $${AS_OF_HASH:+--as-of-hash "$$AS_OF_HASH"} $${HUMAN:+--human}
+
+.PHONY: check-combined
+check-combined: ## Checks | Measure matched Safe and EOA journeys with pinned previews and independent invoices.
+	$(PY) -u scripts/ops/checkCombined.py
+
+.PHONY: check-wallet-browser
+check-wallet-browser: viewer-build ## Viewer | Check injected-wallet review against fresh ordinary and Safe C1 deployments.
+	$(PY) scripts/viewer/walletArtifacts.py --check
+	$(PY) -u scripts/ops/checkWalletBrowser.py
+
+.PHONY: wallet-lifecycle check-wallet-lifecycle
+export JOURNAL PARTICIPANTS
+wallet-lifecycle: viewer-build ## Viewer | Serve the local wallet lifecycle using IPC, MANIFEST and JOURNAL.
+	$(PY) -u scripts/ops/walletOperator.py --ipc "$$IPC" --manifest "$$MANIFEST" --journal "$$JOURNAL" $${PARTICIPANTS:+--participants "$$PARTICIPANTS"}
+check-wallet-lifecycle: viewer-build ## Viewer | Exercise signed EOA and Safe journeys on disposable contracts.
+	$(PY) -u scripts/ops/checkWalletLifecycle.py

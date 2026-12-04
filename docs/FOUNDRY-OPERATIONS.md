@@ -217,11 +217,17 @@ For v2, a mined direct manager `claim()` failure requires a matching canonical r
 
 Files and individual RPC responses are limited to 2 MiB. Other limits include 128 blocks, eight transactions per block, 256 logs per receipt, 1,024 product logs, 2,048 product-plus-core logs, 6,000 RPC calls, a 180-second request budget and ten-second transport timeouts. A claimed journal failure also requires a matching reverted receipt and a historical call trace. Logs alone cannot enumerate reverted attempts, and unsubmitted or dropped attempts have no receipt. A provider can serve mutually consistent false or incomplete records. Choosing a second URL does not establish independent operators or a consensus proof. [Execution evidence](DEVELOPMENT-EVIDENCE.md#independent-invoice-verification)
 
+## Matched local wallet acceptance and costs
+
+Run `make check-combined` from the prepared checkout with the pinned Foundry tools, Python dependencies, compiled root/fixture artifacts and prepared Safe release. It starts two disposable Anvil nodes on private IPC sockets. The output gives the evidence directory, preview and invoice block hashes, historical read counts, gas by phase, per-agreement gas by payer, transaction counts and additional owner signatures. Each run gets its own directory under `.local/verification/combined-*/`. Each arm keeps its manifest, previews, both invoices, verification reports and a `gas.json` row per mined transaction. Keep that directory local.
+
+The Safe owns its vault through threshold CREATE. The ordinary wallet owns its vault through direct CREATE. Both use the same service schedule, bounded manager add and external order. The two invoice observations follow principal recovery and refund, then restored payment. The driver selects statement v2 explicitly for the funded ordinary wallet so both reports cover the direct failed claim using its trace. To interpret a run, compare relative service times and economic results across arms, and use each arm’s own block hash for historical reads. [Measurement and browser handoff](DEVELOPMENT-EVIDENCE.md#matched-wallet-acceptance-and-costs)
+
 ## Public configuration and signer selection
 
 Use network config under `config/` or an ignored reviewed copy under `.local/ops/`. Set `UNISON_RPC_URL` privately for a credential-bearing provider. Leave shell tracing off. Forge receives the `unison_script` alias. The wrapper verifies the configured chain, pinned block hash, deployed PoolManager code identity and external storage read. The Solidity entry point independently pins the official public core and expected runtime. The fork pins and runtime settings are in [the network evidence](NETWORK-CHECKS.md). The canonical contracts and chain IDs were checked against the [Uniswap v4 deployments](https://developers.uniswap.org/docs/protocols/v4/deployments) and [Unichain network information](https://developers.uniswap.org/docs/unichain/technical-information/network-information).
 
-Supply distinct `UNISON_TREASURY` and `UNISON_MANAGER` public addresses and a unique `RUN_ID`. Production JSON must also specify matching `treasury` and `manager`. For each future public submission, set `ACCOUNT` to one Foundry encrypted keystore name. The wrapper derives its public address and compares it to the selected signer before submission. Use an interactive terminal for wallet unlocking. Simulation uses the public sender address alone. Private keys and passwords do not belong in arguments, configs, journals or Git.
+Supply distinct `UNISON_TREASURY` and `UNISON_MANAGER` public addresses and a unique `RUN_ID`. Production JSON must also specify matching `treasury` and `manager`. For the encrypted-account Forge submission route, set `ACCOUNT` to one Foundry encrypted keystore name. The wrapper derives its public address and compares it to the selected signer before submission. Use an interactive terminal for wallet unlocking. Simulation uses the public sender address alone. Private keys and passwords do not belong in arguments, configs, journals or Git.
 
 The checked-in mainnet config lacks production asset and reference inputs. For a reviewed pair, add the following fields to a private copy of config/mainnet.json.
 
@@ -251,6 +257,49 @@ Future public commands require separate authorization, the matching funded accou
 make foundry-broadcast-sepolia CONFIG=.local/ops/reviewed-sepolia.json MANIFEST=.local/ops/sep-live.json ACCOUNT="$TREASURY_ACCOUNT" CONFIRM_CHAIN=1301
 make foundry-broadcast-mainnet CONFIG=.local/ops/reviewed-mainnet.json MANIFEST=.local/ops/main-live.json ACCOUNT="$TREASURY_ACCOUNT" CONFIRM_CHAIN=130
 ```
+
+## Chain 1301 mock seed release plan
+
+From a prepared checkout, use the [Sepolia session configuration](LOCAL-VIEWER.md#separate-computers-on-unichain-sepolia) with the disposable treasury EOA as direct creator and immutable publisher, an independent manager and a fresh private manifest. Preserve the selected run ID across reviews of the same plan. For this direct Forge route, simulation, submission and mined-seed reconstruction use standard RPC reads, exact transaction input, canonical receipts, compiled code, CREATE/CREATE2 derivation and contract bindings. Both sampled providers passed the historical core reads. Trace availability matters separately when reconciling browser actions or verifying an invoice. [Trace capabilities by operation](LOCAL-VIEWER.md#sepolia-trace-capabilities)
+
+| Seed signer nonce in the reviewed plan | Transaction | Check |
+| --- | --- | --- |
+| 1, 2 | Direct CREATE of two DemoTokens | Each issues 10,000 tokens to the treasury, six decimals. Ascending contract addresses determine A and B. |
+| 3, 4 | Direct CREATE of DemoReference, then HookInstaller | The publisher is the treasury. Manual parity is 1 B per A with an eight-decimal answer and a 60-second maximum age. |
+| 5, 6 | Direct CREATE of AgreementVault, then CompensationEscrow | Vault creation also creates OpeningQuote. Verify the treasury/manager and both recipients. The installer creates only the hook. |
+| 7 | Install ServiceHook by CREATE2 | Recompute factory, salt and init-code hash. Low 14 address bits must equal `0x0840` for before-add-liquidity and after-swap. |
+| 8, 9 | Bind actual hook and escrow through revision 2, then initialize the pinned PoolManager | The resulting draft has no consents, funding or active position. Fee 3,000 pips, tick spacing 60, opening square-root price 2⁹⁶. |
+
+The selected seed signer is the treasury in MetaMask, using the single-approval page below. Only that wallet pays for these nine zero-value transactions. After deployment, separately authorized wallet actions fund 2,000 A and 2,000 B of principal plus 100 B in escrow. The manager needs its own test ETH for consent and later actions. An existing plain 2-of-3 Safe would create a separate vault through the tested threshold CreateCall route with an executor. No Safe was specified for this seed. No new Safe infrastructure is required. The manual reference is refreshed by its publisher before activation. Principal recovery remains independent of reference freshness.
+
+Price the exact simulation before requesting authorization:
+
+```sh
+make foundry-preflight-sepolia
+make foundry-simulate-sepolia
+python3 -B scripts/ops/quoteSepoliaSeed.py "$MANIFEST"
+```
+
+The quote reads the sibling Forge dry-run JSON. It sums the nine simulated gas limits and samples the node's suggested priority fee. It queries the OP GasPriceOracle at a single identified block with each unsigned EIP-1559 transaction and the assumed fee cap of twice the base fee plus the tip. An unavailable operator estimate is shown as null. The total covers the seed only. Later approvals, lifecycle transactions, Safe execution, retries, changing fees and offchain services require separate budgets. See [the dated preparation record](../PLAN.md#sepolia-seed-deployment-preparation) for the measured amounts.
+
+Before authorizing a release, reconcile existing manifests and known sender receipts, verify current and pending sender nonces, inspect code and account nonces at the predicted addresses, confirm the historical core and current bindings, and verify signing control privately. Reprice using the agreed roles and run ID. Share the ordered transaction digest and cost scope with the signer. If a send is interrupted, retain the original manifest, Forge journal and hashes. Compare every nonce, inclusion, receipt, created address and installed binding against the plan. Any pending or ambiguous outcome blocks another send. Obtain a new review for changed calldata, nonce or costs outside the authorized budget. [Partial-send procedure](#records-partial-sends-and-verification)
+
+### Manual MetaMask seed approvals
+
+From this prepared checkout on the machine running MetaMask, start the page with the retained simulation and unsigned plan in `.local/ops/sepolia-release-plan-y6fYXW/`. The launcher uses the installed viewer dependencies and compiled contract artifacts. It reads the configured Sepolia endpoint on the server. The seed page serves its own bundled script on loopback.
+
+```sh
+cd /home/abdraufdele/Unison
+python3 -B -u scripts/ops/seedBrowser.py
+```
+
+1. Open **http://127.0.0.1:8769/** in your MetaMask profile. Select Unichain Sepolia (1301) and treasury `0x8e1ab2E805Ef3CC7941Ee9009a9461e5FB039b25`. Click **Connect MetaMask**, then **Review or reconcile**. Connection requests account access only.
+2. For the first approval, check **Deploy compensation token B**, nonce **1**, **0 ETH**, gas limit **640381** and predicted contract `0x67Ef88E30A8713b56b2357500d2a350dA4f03912`. MetaMask may show “Contract deployment” with an empty recipient. The predicted address is created by the transaction. Compare the fee estimate and gas settings on screen. Click **Request MetaMask approval** and confirm this one transaction in the extension if it matches. Reject a changed request.
+3. Click **Review or reconcile** after inclusion. Repeat for each reviewed nonce. The page checks the plan digest, canonical block, current and pending nonce, occupied addresses, wallet view, effects and actual fees. Each request reprices all remaining rows, including L1 data and operator fees. The limit is 0.001 test ETH in paid plus estimated remaining fees. L1 fees can change at inclusion.
+4. After a rejected prompt, review again to begin a new attempt. After a lost response, reload or restart the same command and use **Review or reconcile**. Keep `metamask-progress.json` in the original run directory. A missing hash is recovered from the treasury nonce and canonical block. An unseen request, conflicting replacement, reorg, revert, edited envelope or missing fee evidence holds the session for inspection. For a hashless reservation, inspect Activity and outstanding confirmations in the original MetaMask profile. If both are empty for that nonce, close the other seed tabs and reload this page. Connect, select **Review or reconcile**, then **Review abandoned request**. The preview checks the original reservation, canonical receipts, address occupancy and mined/pending nonces. After checking the wallet, type the exact displayed phrase (for example `RETIRE 4`) only if you accept that the earlier request could still arrive. Confirmation repeats the checks and records the original attempt, observation and acknowledgement in the journal with an unknown outcome. Cancellation preserves the lock. A later wallet hash or inclusion is reconciled against the retained attempts. Select **Review or reconcile** again for a fresh fee and budget review before a separate manual retry.
+5. The ninth verified receipt triggers full construction and binding verification and writes `seed-mined.json` beside the original simulation. Ctrl+C stops the listener. Later lifecycle actions require separate authorization.
+
+The focused check runs with `python3 -B -u scripts/ops/checkSeedBrowser.py`. It uses a disposable Anvil, the compiled PoolManager and seed contracts, modeled rollup fees and an injected Chromium test provider. All automated signing stays on its private socket. Actual MetaMask behavior and public inclusion require manual evidence.
 
 ## Typed operations
 

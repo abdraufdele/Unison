@@ -12,9 +12,12 @@ GUARD_SLOT = int("4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34
 
 
 # Bind the reviewed proxy/singleton and signed operation to the canonical single-transaction receipt.
-def checkedExecution(w, receipt, header, proxy):
+def checkedExecution(w, receipt, header, terms):
+    from safeAccept import isolateMovement
+    isolateMovement(w, terms, header, receipt)
+    proxy = terms.treasury
     n = header.number
-    need(len(header.transactions) == 1 and receipt.transactionHash == header.transactions[0]
+    need(receipt.transactionHash == header.transactions[receipt.transactionIndex]
          and receipt.blockHash == header.hash and receipt.status == 1 and receipt.to == proxy,
          f"block/{n}/safe", "cannot isolate successful outer Safe transaction")
     releaseContract(w, "SafeProxy", proxy, n-1)
@@ -50,7 +53,7 @@ def checkedExecution(w, receipt, header, proxy):
 
 # A reviewed delegatecall with these exact constructor bytes creates in the proxy context and emits there.
 def nestedCreation(w, vault, terms, init, receipt, header):
-    args, proof = checkedExecution(w, receipt, header, terms.treasury)
+    args, proof = checkedExecution(w, receipt, header, terms)
     need(args["operation"] == 1, "creation.operation", "creation requires Safe delegatecall")
     helper = releaseContract(w, "CreateCall", args["to"], header.number-1)
     expected = helper.functions.performCreate(0, init)._encode_transaction_data()
@@ -83,7 +86,7 @@ def safeActions(w, cs, terms, product, receipts, headers, creationHash):
                          or name == "PeriodClosed" and e["args"]["reason"] == 5)
             need(not protected, "safe.target", "treasury action lacks a supported outer Safe call", "unsupported")
             continue
-        args, _ = checkedExecution(w, r, headers[r.blockNumber], terms.treasury)
+        args, _ = checkedExecution(w, r, headers[r.blockNumber], terms)
         target = cs["escrow"] if name in ("CompensationClaimed","BudgetRefunded") else cs["vault"]
         need(args["operation"] == 0 and args["to"] == target.address, "safe.target", "expected single product CALL")
         fn, _ = target.decode_function_input(args["data"])

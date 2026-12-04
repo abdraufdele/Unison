@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from web3 import Web3, IPCProvider
+from web3.exceptions import Web3Exception
 from forkReads import forkReads
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -95,11 +96,32 @@ def contract(w, name, address=None):
     )
 
 
+# Read independent values at one pinned block, retaining the serial route for other providers.
+def groupedReads(w, items, read):
+    if getattr(w.provider, "batchWalletReads", False):
+        try:
+            with w.batch_requests() as batch:
+                for item in items:
+                    batch.add(read(item))
+                values = batch.execute()
+            require(len(values) == len(items), "Incomplete wallet read batch.")
+            return values
+        except (OSError, ValueError, Web3Exception):
+            # Some RPCs decline batches. Re-read every value at the very same block.
+            pass
+    return [read(item) for item in items]
+
+
 # Compare compiler runtime bytes except immutable slots whose concrete values are checked through getters.
 def verifyRuntime(w, name, address):
+    checkRuntimeCode(name, w.eth.get_code(address))
+
+
+# Apply the identical runtime comparison to code already read during deployment validation.
+def checkRuntimeCode(name, code):
     data = artifact(name)["deployedBytecode"]
     expected = bytearray.fromhex(data["object"][2:])
-    actual = bytearray(w.eth.get_code(address))
+    actual = bytearray(code)
     require(0 < len(actual) == len(expected) <= 24576, f"{name} runtime size mismatch")
     for slots in data.get("immutableReferences", {}).values():
         for slot in slots:

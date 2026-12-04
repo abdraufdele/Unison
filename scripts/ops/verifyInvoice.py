@@ -24,25 +24,26 @@ from artifacts import buildId
 LIMIT = 2 * 1024 * 1024
 EXIT = {"verified": 0, "mismatch": 1, "incomplete": 2, "unsupported": 3}
 READS = {"eth_chainId", "eth_getBlockByNumber", "eth_getCode", "eth_getStorageAt", "eth_getTransactionByHash",
-         "eth_getTransactionReceipt", "eth_getTransactionCount", "eth_getLogs", "eth_call", "debug_traceTransaction"}
+         "eth_getTransactionReceipt", "eth_getTransactionCount", "eth_getLogs", "eth_call", "trace_transaction", "debug_traceTransaction"}
 
 
 class InvoiceRPC(BaseProvider):
     """Bound transport work and reject all methods outside the historical read set."""
 
-    def __init__(self, endpoint):
+    def __init__(self, endpoint, public=False):
         super().__init__()
         self.endpoint = endpoint
         self.headers = {}
         self.count = 0
-        self.deadline = time.monotonic() + 180
+        self.maxRequests = 100000 if public else 6000
+        self.deadline = time.monotonic() + (7200 if public else 180)
         self.http = requests.Session()
 
     # Web3's transport interface. Neither redirects nor application-level retries may change evidence sources.
     def make_request(self, method, params):
         self.count += 1
         remaining = self.deadline - time.monotonic()
-        need(method in READS and self.count <= 6000 and remaining > 0, "rpc", "method or work budget exceeded")
+        need(method in READS and self.count <= self.maxRequests and remaining > 0, "rpc", "method or work budget exceeded")
         timeout = min(10, remaining)
         if method in ("eth_getCode", "eth_call", "eth_getStorageAt", "eth_getTransactionCount"):
             number = params[-1]
@@ -208,7 +209,7 @@ def inspectInvoice(w, obj, chain, vault, first, firstHash, asOfHash, report):
     need(isinstance(asOf,str) and re.fullmatch(r"[0-9]{1,20}",asOf), "coverage.asOf.number", "invalid height", "mismatch")
     last = int(asOf)
     need(first > 0 and last >= first, "coverage", "observation precedes deployment", "mismatch")
-    need(last-first < 128, "coverage", "v1 scan exceeds 128 blocks", "unsupported")
+    need(last-first < (4096 if chain == 1301 and extended else 128), "coverage", "scan exceeds bounded block window", "unsupported")
     need(Web3.to_hex(w.eth.get_block(first).hash) == firstHash, "coverage.deployment.hash", "selected creation anchor differs", "mismatch")
     block = w.eth.get_block(last)
     need(Web3.to_hex(block.hash) == coverage["asOf"].get("hash") and (not asOfHash or Web3.to_hex(block.hash) == asOfHash),
@@ -319,7 +320,7 @@ def main():
     p.add_argument("--as-of-hash")
     p.add_argument("--human",action="store_true")
     args = p.parse_args()
-    rpc = InvoiceRPC(os.environ.get("UNISON_INVOICE_RPC",""))
+    rpc = InvoiceRPC(os.environ.get("UNISON_INVOICE_RPC",""), public=args.chain == 1301)
     try:
         result = verifyFile(rpc,args.statement,args.chain,args.vault,args.deployment_block,args.deployment_hash,args.as_of_hash)
     finally:

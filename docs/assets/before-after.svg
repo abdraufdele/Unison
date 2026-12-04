@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="680" viewBox="0 0 1600 680" role="img" aria-labelledby="title desc"><title id="title">Before and after Unison: worked settlement example</title><desc id="desc">Illustrative fixed retainer pays 100 B regardless of 180 qualifying seconds in a 300-second period. Unison earns 60 B; if 40 B has been paid, 20 B stays reserved and 40 B is refundable after close. This example is not a claim of increased profit.</desc><style>text{font-family:Arial,Helvetica,sans-serif;fill:#F8F7FC}.muted{fill:#CBD5E1}.small{font-size:23px}.label{font-size:26px;font-weight:700}.body{font-size:25px}.heading{font-size:42px;font-weight:700}.line{stroke:#73E4DC;stroke-width:4;fill:none;marker-end:url(#arrow)}</style><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10" fill="#73E4DC"/></marker></defs><rect width="1600" height="680" rx="24" fill="#111A30"/>
+<text x="64" y="76" class="heading">Pay against an explicit service condition</text>
+<text x="64" y="123" class="body muted">Illustrative terms: 100 B budget, 300-second period, 180 qualifying seconds</text>
+<rect x="64" y="172" width="688" height="408" rx="20" fill="#23314C" stroke="#7B8EA9"/>
+<text x="100" y="225" class="label">Before: flat-retainer example</text>
+<text x="100" y="278" class="body">100 B paid for the agreed period</text><text x="100" y="323" class="body">Payment does not change with Q</text>
+<path d="M102 360H712" stroke="#7B8EA9" stroke-width="2"/>
+<text x="100" y="410" class="small muted">Even if only 180 seconds qualify,</text><text x="100" y="448" class="small muted">this illustrative retainer remains 100 B.</text>
+<text x="100" y="530" class="small muted">Authority and exit are separate questions.</text>
+<rect x="816" y="172" width="720" height="408" rx="20" fill="#23314C" stroke="#73E4DC"/>
+<text x="852" y="225" class="label">After: Unison service settlement</text>
+<text x="852" y="277" class="body">100 B × 180 / 300 = 60 B earned</text>
+<rect x="852" y="313" width="198" height="99" rx="12" fill="#364963"/><text x="875" y="354" class="label">40 B</text><text x="875" y="389" class="small">Already paid</text>
+<rect x="1070" y="313" width="198" height="99" rx="12" fill="#443257"/><text x="1093" y="354" class="label">20 B</text><text x="1093" y="389" class="small">Reserved</text>
+<rect x="1288" y="313" width="212" height="99" rx="12" fill="#244846"/><text x="1311" y="354" class="label">40 B</text><text x="1311" y="389" class="small">Refundable</text>
+<text x="852" y="467" class="small muted">Refund is available after close.</text><text x="852" y="507" class="small muted">Principal recovery is a separate flow.</text><text x="852" y="547" class="small muted">Payment failure preserves the earned reserve.</text>
+<text x="64" y="634" class="small muted">Q = qualifying seconds. Example settlement only; no claim of greater profit or economic superiority.</text></svg>

@@ -2,6 +2,130 @@
 
 The viewer reads a single mock C1 agreement at one mined block. It opens in the accepted and fully funded state. The service clock shows the contract's projected entitlement at the displayed block alongside the last persisted checkpoint. Page load, polling and **Refresh reads** leave the chain at the same head. Select **Use this demo run** to operate the named local actors. [M6 comparison and economic limits](M6-COMPARISON.md)
 
+## Connected wallet workspace
+
+From the prepared checkout, run `make viewer-build`, then `make viewer-preview` and open [the wallet workspace](http://127.0.0.1:5173/wallet). The root page still opens the disposable local demo. The wallet workspace uses the injected provider for reads and simulations. It needs an accessible deployed mock agreement, its vault address and the operator’s completed `unison.deployment.v1` JSON file. Select Local Anvil (31337) or Unichain Sepolia (1301), choose the file and open the vault. The file stays in browser memory. A reload requires selecting it again. The demo launcher’s schema-1 manifest serves the separate root view.
+
+The reader checks the deployment block hash, creation transaction and receipt, compiled runtime identities, constructor route, pool and custody bindings, token scale and run identity. Sepolia also requires the pinned header and official PoolManager address and runtime. A Safe treasury requires the supported plain 2-of-3 configuration and pinned proxy, singleton and CreateCall code. The wallet needs RPC access to the relevant historical blocks and state. An account or network change discards the previous review.
+
+Read the displayed block number and hash alongside the terms, consent, funded principal, qualification, projected and persisted service, payment rights and recovery availability. The named treasury and manager can prepare consent. Once both accept, the treasury can review exact vault allowances and funding. The manager stays a direct caller when the treasury is a Safe. A Safe owner prepares a Safe CALL package using the current Safe nonce and a digest checked against the contract. The simulation is of the inner call. **Revalidate and download** repeats the identity, terms, role, allowance, nonce and simulation checks before exporting the unsigned review. The local lifecycle entry below adds explicit signing and submission.
+
+Run `make check-wallet-browser` with the pinned local dependencies and Chromium available (set `CHROMIUM_PATH` if installed elsewhere). The harness starts its own Anvil, Vite preview and Chromium. The test provider exposes only reviewed read methods to the page. The fixture drives independent mined state changes outside the browser. Failed assertions capture the step, visible status, browser errors and a screenshot in ignored `.local/verification/wallet-browser/`. Regenerate the wallet ABI/runtime pins after intentional build changes with `python3 -B scripts/viewer/walletArtifacts.py`.
+
+## Execute a local agreement
+
+Use the prepared checkout with pinned Safe release artifacts, Forge output and the existing mock assets. Create an owner-private directory and keep the node running in its terminal.
+
+```bash
+install -d -m 700 .local/wallet-session
+make local-node IPC="$PWD/.local/wallet-session/node.ipc"
+```
+
+In another terminal, initialize the supported Safe and mock infrastructure once on that same disposable node. The seed includes the fixed principal and compensation tokens for its treasury. An ordinary treasury using the same infrastructure needs its own gas and mock token balances. The controlled browser test prepares each treasury independently.
+
+```bash
+export IPC="$PWD/.local/wallet-session/node.ipc"
+export MANIFEST="$PWD/.local/wallet-session/seed.json"
+export JOURNAL="$PWD/.local/wallet-session/agreement.json"
+make safe-draft-local
+make wallet-lifecycle
+```
+
+Open the address printed by the operator, normally [the local lifecycle workspace](http://127.0.0.1:4174/wallet?lifecycle). Configure the injected wallet for this exact Anvil node on chain 31337. It must support historical reads and `anvil_metadata`. Each participant controls their wallet independently. The adapter serves the built viewer and uses private IPC for reads, simulation and verification. The injected wallet handles signatures and sends. Keep the journal in its private directory and reuse its path to resume. Use a different journal for a different agreement.
+
+**Creation.** Choose the ordinary treasury or the configured plain 2-of-3 Safe and enter the independent manager. Review the fixed terms, pool and token addresses before the first wallet prompt. The ordinary treasury creates the vault directly. The Safe delegates the compiled constructor to the pinned CreateCall helper. The executor creates the escrow, installs the hook and initializes the mock pair. The treasury binds the actual custody addresses before either party accepts. Alternatively, open the configured completed manifest by entering its vault address.
+
+**Participation.** Switch to each party's wallet and review the exact terms hash. A treasury revision before funding clears prior consent. The treasury approves the two exact allowances and funds the vault and escrow in one contract call. Publish the disposable mock observation under **Disposable mock controls** before activation. The manager can then review position changes with explicit tick, token, liquidity and deadline limits.
+
+**Safe execution.** A proposal is shared by participants using the same local journal. Each owner checks the digest and signs independently. A detached JSON record contains `owner`, `safeTxHash` and `signature`. The adapter recovers two distinct current owners and checks the threshold, nonce, typed digest and signed-call simulation before the executor submits. The browser checks the returned outer calldata against the reviewed fields and signatures. Funding uses the tested bounded Safe gas mode. A mined outer receipt can report an inner failure and consume the Safe nonce.
+
+**Interruption and recovery.** The adapter persists the exact sender, nonce and calldata before the wallet prompt. Reload or reconnect and use **Refresh chain and journal**. A changed transaction at the same nonce is marked replaced. A mined result requires canonical inclusion and product effect checks. Ambiguous submissions remain locked. If the wallet gave no hash, the bounded search covers 256 blocks. Preserve the journal for manual reconciliation if attribution remains uncertain. Terminal liquidity exit and idle withdrawal are separate from manager payment and refund. The statement records earned and unpaid compensation alongside unearned refundable budget.
+
+Export the manifest for the wallet reader, the isolated-position preview or the v2 statement. For a statement, obtain the creation block and hash independently, then use the invoice verifier with a trusted archive provider. Exports retain the statement producer's bounded history window. Run `make check-wallet-lifecycle` to exercise controlled injected wallets on two new disposable chains. The existing `make demo` and `make check-wallet-browser` remain the demo and review-only entry points.
+
+### Separate computers on Unichain Sepolia
+
+The hosted route serves one agreement at one HTTPS origin. Each participant opens its URL in a normal browser, signs in with their assigned site login and connects the matching wallet. The browser handles wallet selection, signatures, submission and independent contract reads. The keyless coordinator shares Safe signatures and a durable pending-intent journal across devices. It uses HTTPS archive RPC and exposes only named C1 actions. The reverse proxy authenticates requests. A private Unix socket between proxy and coordinator carries HTTP. Each agreement needs its own origin, socket, journal and participant login file.
+
+**Prepare the infrastructure.** Use the pinned Sepolia configuration and the existing Foundry demo-assets route. Its two six-decimal DemoTokens have fixed initial inventory. Its DemoReference fixes a manual 1 B per A quote and binds its publisher to the deploying wallet. Obtain disposable test gas separately. The deploying wallet distributes mock inventory to the intended treasury or Safe before funding. Agree on the initial treasury/publisher and an independent manager. For Safe creation, independently verify the existing plain 2-of-3 SafeL2 v1.4.1 proxy, three EOA owners and a separate gas-paying executor. Use the pinned singleton, proxy factory and CreateCall release.
+
+From the repository root on a prepared checkout, the next deployment-preparation step is a simulation with those agreed **public** addresses. Set `UNISON_TREASURY` and `UNISON_MANAGER` to those addresses first. A fresh private directory avoids overwriting evidence.
+
+```bash
+umask 077
+install -d -m 700 .local/ops
+SESSION=$(mktemp -d "$PWD/.local/ops/sepolia-wallet-XXXXXX")
+export CONFIG="$PWD/config/sepolia.json" MANIFEST="$SESSION/simulation.json"
+export RUN_ID="0x$(openssl rand -hex 32)"
+make foundry-preflight-sepolia foundry-simulate-sepolia
+```
+
+Simulation does not supply a mined manifest. Starting a real session requires an independently authenticated completed deployment from a separately authorized testnet release. Check its vault and anchor hash against canonical chain data. The coordinator accepts the Forge mock seed or a completed Sepolia browser agreement. It rejects fork/simulation records, fault tokens, foreign cores and unrecognized creation routes. Set `MANIFEST` to that mined record, `VAULT` to its seed vault and `ANCHOR_HASH` to its 0x-prefixed deployment anchor. Set `UNISON_RPC_URL` on the coordinator host if the default read endpoint lacks archival state or complete `trace_transaction` support. The browser needs an independently configured Sepolia wallet RPC capable of historical reads. Keep private endpoints out of browser builds and shared files.
+
+#### Sepolia trace capabilities
+
+| Operation | Required evidence |
+| --- | --- |
+| Nine-transaction direct Forge seed | Standard RPC for simulation, submission, canonical receipts, exact inputs, code and contract state. The seed reconstruction path uses neither trace method. |
+| Successful browser direct consent and direct DemoToken approval or revocation | Match the exact canonical call, receipt event and historical state. Allowance reconciliation also checks the compiled token runtime, reviewed spender and amount, and the full expected custody change. These paths need no sibling trace. Run `python3 -B scripts/ops/checkSepoliaWallet.py --allowances-only` for the A/B fork regression. |
+| Successful direct funding, manual reference refresh and activation of the configured mock deployment | Funding requires the exact three token transfers, vault funding and escrow credit events, and custody reconciliation. The reference emits no event. Its pinned implementation, publisher, exact refresh call and timestamped observation establish publication. Activation requires both seed transfers, the core's position event, vault and hook events, and the historical position, accounting and qualification checks. Run `python3 -B scripts/ops/checkSepoliaWallet.py --opening-only`. |
+| Other browser lifecycle actions and invoice custody or Safe nonce attribution | Check canonical inclusion. If the block contains siblings, the existing verifier needs complete `trace_transaction` call trees for those siblings, bound to their transaction and block hashes. Missing or overlapping evidence keeps the outcome incomplete and a pending submission locked. |
+| Invoice explanation of a mined direct manager claim failure or a supported journaled revocation failure | `debug_traceTransaction` with top-level `callTracer` supplies the exact historical revert data. A reverted receipt establishes failure on its own. The specific explanation requires the trace. |
+
+For a case needing traces, select a provider that confirms the relevant method **and historical coverage on chain 1301**. Configure `UNISON_RPC_URL` privately on the coordinator, or `UNISON_INVOICE_RPC` for independent invoice verification. Keep the same chain, canonical anchors and pending journal. A top-level debug trace omits the nested calls needed for sibling attribution. The current verifier has no alternate sibling trace format. Run `python3 -B scripts/ops/checkWalletArchive.py` once after changing provider access to profile its capabilities. Exit 2 reports an unavailable sample capability. A passing sample does not establish completeness for another transaction.
+
+**Start the HTTPS session.** Provision DNS, a trusted certificate and a reverse proxy for the dedicated hostname. Give the coordinator user and proxy worker a shared private Unix group. Create a setgid runtime directory (mode 2750, owned by the coordinator and shared group) at `/run/unison/session`. The coordinator creates its socket with mode 0660. Keep the journal on persistent storage private to its service account. Install the example in Nginx’s HTTP context, substituting the session hostname and certificate, key, socket and password-file paths. One backend process holds the exclusive journal lock. [Tested Nginx template](../config/hosting/sepolia.nginx.conf)
+
+Create the Basic-auth file with one login per participating EOA, using the full address as the username. For example, `htpasswd -B -c /etc/unison/session/participants.htpasswd "$FIRST_ADDRESS"` creates a **new** file. Use `htpasswd -B /etc/unison/session/participants.htpasswd "$NEXT_ADDRESS"` for each subsequent login. Supply unique site passwords privately through the interactive prompts. Enroll the ordinary treasury or the three Safe owners and executor, the independent manager and the reference publisher. The proxy overwrites the identity header, strips the password header, and forwards to the protected socket. The coordinator checks login identity against the claimed actor, exact Host and Origin, configured parties, chain and deployment.
+
+Set `ORIGIN` to the exact HTTPS origin, `TREASURY` to the intended EOA or Safe and `MANAGER` to the independent manager. The organizer supplies the verified seed vault and anchor separately from the manifest. For a Safe append `--safe "$TREASURY" --executor "$EXECUTOR"` to the final command.
+
+```bash
+make viewer-build
+python3 -B -u scripts/ops/walletOperator.py --sepolia --manifest "$MANIFEST" \
+  --vault "$VAULT" --anchor-hash "$ANCHOR_HASH" --journal "$SESSION/agreement.json" \
+  --proxy-socket /run/unison/session/coordinator.sock --origin "$ORIGIN" \
+  --treasury "$TREASURY" --manager "$MANAGER"
+```
+
+Validate the site configuration with `nginx -t` before enabling it through the host's service manager. The root redirects to the seed-pinned wallet URL. Share that URL and compare the seed identity independently. **Create** uses the verified seed pair for a fresh agreement. **Open** loads the configured completed deployment when its parties match this run. After creation, share its manifest, actual vault address and creation receipt. A separate browser can inspect the file in agreement lookup. All submitting participants use the original journal, including after reload. Restore the same journal, roles, origin and seed to resume. Back up the state and retain unresolved transaction evidence.
+
+For developer rehearsal, omitting the four hosted flags starts the loopback listener. An SSH forward can reach that listener. Hosted participants use the authenticated HTTPS route above.
+
+**Operate the agreement.** The ordinary treasury creates the vault directly. For a Safe, two owners authorize the vault CREATE through the official helper, and the executor submits. Complete the escrow, hook, binding and pool initialization stages. Check the actual treasury, manager, revision and terms hash. Both parties accept independently. A revision invalidates previous consent. Approve exactly 2,000 A and 2,100 B. The single funding call delivers 2,000 of each to principal custody and 100 B to the separate escrow. The pool fee is 3,000 pips and spacing is 60. Activation starts a 300-second period. Manager adjustments have a 30-second cooldown and a maximum 30-second execution window. All times come from chain headers.
+
+**Opening observation.** Only the adapter's immutable publisher sees the manual refresh action when funded. That wallet signs `DemoReference.refresh()`. The contract timestamps its fixed parity observation at inclusion. Publish when the treasury and owners are ready. The vault enforces pair, scale, price, freshness and activation cutoff at execution. If the observation expires after 60 seconds or changes during collection, refresh, prepare and inspect activation again. Detached Safe signatures can only be imported against a matching transaction digest, current owners and nonce. The fixed quote carries no market-price assurance. Exit, withdrawal, claim and refund have their own contract permissions and do not need a fresh quote.
+
+Terminate or finalize expiry, then exit liquidity and withdraw idle principal. Claim earned B and refund unused B separately. Export the deployment and v2 statement. Verify with the existing `make verify-invoice` command, a separately selected archive RPC and trusted creation block, vault and as-of hash. The public v2 scan covers up to 4,096 consecutive blocks, 64 transactions in one block and 1,024 product events; missing history, conflicting sibling traces or exhausted verifier budgets can leave it incomplete. Capture evidence promptly. A lost wallet response locks the submitted intent. Refresh the original journal for canonical sender/nonce reconciliation. For an unresolved receipt retain the journal and hash. Successful outer Safe inclusion alone does not establish the product outcome.
+
+Stop the coordinator with Ctrl-C or the host service manager. Keep the journal for restarts. The existing co-located Anvil route below continues to use its private socket and fixture controls.
+
+**Reproduce the HTTPS check without broadcasting.** On the prepared development checkout, install Nginx and OpenSSL and select the compatible Chromium executable with `CHROMIUM_PATH` if needed. Set `NGINX` to the Nginx executable if it is outside PATH. Run these commands separately and serially from the repository root so upstream fork failures can be distinguished from browser failures.
+
+```bash
+make viewer-build
+python3 -B -u scripts/ops/checkSepoliaWallet.py --browser --safe
+python3 -B -u scripts/ops/checkSepoliaWallet.py --browser
+```
+
+Each check starts a disposable pinned fork, a temporary TLS proxy with independent participant passwords, and separate Chromium profiles. It checks cross-origin and forged-identity rejection before creating the agreement. The fixture alone controls test wallets and time. The browser exports its manifest, preview and statement, reopens the manifest in another profile, and hands the statement to the independent invoice verifier. Testing the hosted route this way does not establish Internet hosting, support for a particular extension, or acceptance by independent participants.
+
+Both commands exited 0 in the 2 December 2026 rehearsal. The ordinary wallet completed rerange and termination. The Safe completed threshold execution and expiry finalization. Both recovered principal, refunded unused B, claimed earned B and independently verified the final export. On the ordinary-wallet run the activation simulation took 28.888 seconds. Wait for the review and compare the current observation before signing. If the reference expires, the publisher must refresh it and the treasury must review activation again.
+
+### Participant session setup
+
+The original Safe draft uses fixture owners and an Anvil executor. For a co-located rehearsal, supply six disposable public wallet addresses and prepare a new participant Safe from the verified seed. The factory transaction binds the owner initializer, both other treasury-side roles and manager to that seed run. The operator verifies this receipt before opening the participant journal. The facilitator and participant commands, signature exchange steps, verifier inputs and private checklist are in the [participant rehearsal guide](PARTICIPANT-REHEARSAL.md).
+
+### Operator trust boundary and hosting prerequisites
+
+The operator trusts the local OS account, its private IPC socket and journal, and the built viewer served from its loopback address. HTTP mutations require the exact listener Host, matching browser Origin and a bounded JSON command with recognized fields. A request after the initial status read carries the observed instance, deployment and agreement context. The actor address selects the review role. Authority to move assets comes from the injected wallet or two recovered Safe-owner signatures. Local programs running as the user can construct HTTP headers and access that user’s files. Keep collected owner signatures private until execution.
+
+The adapter’s IPC transport admits historical reads, tracing, gas estimation and simulation. It rejects signing, submission and node mutation, including in RPC batches. The server derives targets and calldata from compiled named actions, verified bindings, current terms and fixed custody recipients. The browser receives selected public deployment fields and canonical receipts. The API never needs a signer account, wallet key or credential-bearing RPC URL. Use one journal per agreement under a single operator. The submission lock is local to that journal. An unanswered wallet prompt with no attributable transaction requires manual reconciliation. A receipt with ambiguous sibling effects also stays unresolved.
+
+The hosted Sepolia route uses an authenticated TLS proxy, one admitted group per origin, a protected backend socket, bounded requests and a durable per-agreement journal. Review the host, TLS, access provisioning and backup configuration before a real session. Public deployment, extension compatibility and independent human acceptance require their own evidence.
+
+Run `python3 -B -u scripts/ops/checkWalletLifecycle.py --attribution-only` to check receipt reconciliation. For successful direct consent, the coordinator matches the canonical call and the vault's transaction-specific `PartyAccepted` event, then checks the party's accepted revision and terms hash at inclusion. The fixture verifies that a missing event keeps the request locked and that complete consent evidence resolves it even when sibling traces are unavailable. A separate cancellation with ambiguous block-end effects stays locked across restart and retry.
+
 ## Start, inspect and stop
 
 Restore the active root Git submodules before building. This is separate from replaying the preserved historical M1 experiment.

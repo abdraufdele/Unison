@@ -18,6 +18,8 @@ Read PLAN.md, then only the relevant spec, milestone and evidence. Read docs/BUI
 
 ## Configured GitHub workflow
 
-Public repository: https://github.com/abdraufdele/Unison. Remote: origin. Work on development, tracking origin/development; main is the default judging branch and includes development through 12f8685 via the authorized regular integration on 27 November 2026, preserving individual commit history. The user authorizes routine checked commits and pushes of completed Unison work to this development branch. Do not repeatedly request the established destination or approval for these pushes. Merges, force-pushes, unrelated publication and deployment remain outside this authorization.
+Public repository: https://github.com/abdraufdele/Unison. Remote: origin. Work on development, tracking origin/development; main is the default judging branch and includes development through 489ef38 via the authorized regular integration on 4 December 2026, preserving all individual commit identities and dates. The user authorizes routine checked commits and pushes of completed Unison work to this development branch. Do not repeatedly request the established destination or approval for these pushes. Merges, force-pushes, unrelated publication and deployment remain outside this authorization.
 
 - Preserve the individual development commits when integrating into main: use a regular merge commit, never squash or rebase-and-merge. Before any merge, remind the user of this choice and obtain merge authorization; verify the development tip is an ancestor of main afterward. This reminder does not authorize a merge now.
+
+- Frontend wallet stack: use RainbowKit + Wagmi + Viem for Prompt 9; follow [wallet connection requirements](docs/FRONTEND-WALLET.md). Preserve tested Safe/accounting/recovery logic; list only configured, supported connectors.

@@ -482,6 +482,76 @@ Fourteen file/provider challenges produced the expected field difference or inco
 
 `python3 -B -u scripts/ops/checkInvoice.py` exited 0 with the eleven genuine v1 exports, all 27 prior challenge classifications and a direct-wallet v2 unfunded cancellation. A separate same-block comparison against the v1 producer loaded from `git show 30b8576:scripts/viewer/statement.py` matched the serialized funded, active and terminated invoices byte for byte. The final `--focused` Safe run checked the version label on three overlapping observations and exited 0. The initial sandboxed launch could not open Anvil IPC and exercised no invoice cases. Compiling the changed Python files, `python3 -B scripts/verify.py artifacts` and `python3 -B scripts/viewer/artifacts.py --check` exited 0. Four product ABI, selector sets, creation/runtime byte strings and raw metadata matched the retained build. No public deployment or independent provider/finality evidence is claimed.
 
+### Matched wallet acceptance and costs
+
+On 30 November 2026, `make check-combined` exited 0 on two fresh local Cancun chains. Both used the pinned C1 contracts, core, six-decimal mocks, economic parameters, creation time, activation cutoff and service schedule. Independent wallet identities, vaults, run IDs and terms hashes were specific to each deployment. The EOA fixture advanced its empty chain clock over the four Safe setup transactions. Both treasuries and their independent managers accepted revision two, approved 2,000 A and 2,100 B to the vault, and funded 2,000 A and 2,000 B of inventory plus a separate 100 B budget. [Command and local outputs](FOUNDRY-OPERATIONS.md#matched-local-wallet-acceptance-and-costs) · [Matched driver](../scripts/ops/checkCombined.py)
+
+| Time from activation | Outcome in both arms |
+|---|---|
+| 0 | Activation at fixture timestamp 1200. Both directions of the isolated depth preview were read at the mined activation block with 100-bps marginal movement and 1-token input caps. |
+| +120 | The manager claimed 40 B. |
+| +141 and +142 | The manager added one raw L within the agreed bounds. At that block the B-to-A preview priced 1 B gross at 0.996990 A. The external trader filled it in the next block. Actual output and ending Q96 price matched the preview. The position stayed qualifying. |
+| +179 and +180 | A recipient-specific fault reverted the manager’s claim. The treasury then terminated, freezing 180 qualifying seconds and 60 B earned. |
+| +181 through +183 | The treasury removed liquidity, withdrew 1,999.003007 A and 2,000.999997 B including 0.002999 B in LP fees, and received its separate 40 B refund. The first v2 invoice reconciled 20 B earned and unpaid, the traced failed claim, zero vault balances and 20 B still in escrow. |
+| +184 and +185 | The fixture restored payment and the manager claimed the remaining 20 B. The second v2 invoice reconciled 60 B paid, 40 B refunded and zero remaining compensation. |
+
+Each preview request was repeated at its own header with a counting transport. The CLI invoice verifier ran in a separate process with chain, vault, creation and observation pins. A fresh read-only connection reproduced each full result and counted requests. Both invoice observations included the failed claim. Each pin below belongs only to the fresh chain in its row.
+
+| Treasury | Observation | Block | Block hash | RPC requests per read |
+|---|---|---:|---|---:|
+| EOA | Vault creation anchor | 7 | `0x8ba6c8988b2c63e8a7e7bf263458ed1805426d2fe18ab633091d3376aa0829c7` | — |
+| EOA | Activation preview | 24 | `0x7f89a78e16902795139087fbcc0b479141b15c9fbee6478de963e24ea6a351fc` | 96 |
+| EOA | After add preview | 28 | `0x0190574bc9efb25a1fb024a0692dcbf63511ac8c018c0fadd62cf70af1af0f2f` | 96 |
+| EOA | Protected invoice | 36 | `0x5e26d83d3feef44b20a83a91ec4c8646cd5a34c7bd7b561c85fce3f1489fa727` | 679 |
+| EOA | Settled invoice | 38 | `0x9fb148b1b7af52b90eb56cf165e675c79fec217364fff6f187cf7a393bf35948` | 714 |
+| Safe | Vault creation anchor | 10 | `0x7e4424aa8462910b2833f25059fe92d08903139b777b728dde265a7fe481a081` | — |
+| Safe | Activation preview | 27 | `0x8c4b9eac19252fb57b7367c58f2ead2fa2664c082215719e2496d6f884696d81` | 99 |
+| Safe | After add preview | 31 | `0x3c6b1e521fcceba06015666d3eaaeaf1ea9bfb9656e2f764ec9933542905406f` | 99 |
+| Safe | Protected invoice | 39 | `0x5448c63e32e150304d88b09d136c8e4c1210a6fe545ccf989e77e1083f6883cf` | 866 |
+| Safe | Settled invoice | 41 | `0x8846177d747700ac85b284963bf32dd1e1e6b8fb03199b91cec50b36a83c300a` | 901 |
+
+The verifier traversed 30 blocks and 26 receipts for each protected invoice, then 32 blocks and 28 receipts for each settled one. It needed historical code, calls and storage, canonical headers and receipts, ordered logs and a trace for the failed payment. The current reader supports a window of up to 128 blocks and requires isolated movement blocks for balance attribution. A provider can return incomplete evidence. These reads consumed zero mined gas. Provider billing, archive availability and finality remain external assumptions.
+
+**Gas and signing.** Each figure is local outer-receipt `gasUsed`. The row for dedicated deployment includes the mock reference adapter, installer, vault with its constructor-created helper, escrow, hook installation, custody revision and pool initialization. Local addresses, run IDs, signatures, salts and zero calldata bytes can vary on replay. The measured command is pinned at `28049d4301652361a40b41c236588064ca2058a5`. The manifests identify its parent `5ce92fe` with working-tree changes at execution.
+
+| Scope and phase | Outer payer (EOA / Safe arm) | EOA gas | Safe gas |
+|---|---|---:|---:|
+| Deployment | treasury / executor | 10,114,374 | 10,595,587 |
+| Consent | treasury + manager / executor + manager | 152,836 | 198,971 |
+| Approvals | treasury / executor | 88,176 | 182,642 |
+| Funding | treasury / executor | 263,072 | 310,007 |
+| Opening reference | treasury / executor | 156,533 | 156,545 |
+| Activation | treasury / executor | 1,268,268 | 1,315,215 |
+| Interim claim | manager | 156,792 | 156,792 |
+| Management | manager | 291,728 | 291,716 |
+| Swap | trader | 181,701 | 181,701 |
+| Failed claim | manager | 98,040 | 98,040 |
+| Termination | treasury / executor | 87,696 | 134,378 |
+| Principal recovery | treasury / executor | 332,337 | 414,114 |
+| Refund | treasury / executor | 102,128 | 102,128 |
+| Restored claim | manager | 80,180 | 80,180 |
+| **Per-agreement subtotal** | **All dedicated payers** | **13,373,861** | **14,218,016** |
+| Safe infrastructure | — / executor | 0 | 6,323,057 |
+| Safe setup | — / executor | 0 | 283,416 |
+| Shared core/router | treasury + trader / executor + trader | 4,982,346 | 4,982,346 |
+| Fixture | treasury + fixture operator / executor + fixture operator | 1,005,792 | 1,005,804 |
+| Trader setup | trader | 44,088 | 44,088 |
+
+The Safe added **844,155 gas per agreement** in this run. The EOA treasury paid 12,488,980 and the Safe executor paid 13,333,157. In the EOA arm the manager paid 703,180 and the trader paid 181,701. In the Safe arm the manager paid 703,158 and the trader paid 181,701. Each arm used 23 dedicated transactions. Across all phases there were 33 EOA-arm and 37 Safe-arm outer transactions. The phase and payer totals reconcile to the individual receipts in each run’s gas ledger.
+
+The reusable Safe setup line covers the new proxy and its initialization. The three Safe infrastructure receipts deploy the singleton, proxy factory and CreateCall on a blank local chain. A workflow that already has that infrastructure and an initialized Safe incurs neither setup line for this agreement. Shared core/router, router approval, mock issuance and fault controls are also itemized outside the per-agreement subtotal. The read-only preview and invoice steps require no signatures. Each outer transaction carries one sender authorization. The Safe additionally used two offchain owner signatures for each of ten threshold transactions, including vault creation and custody binding. Both the ordinary-wallet and Safe workloads include the actual failed claim and the successful retry.
+
+There is no L1 data fee on these local receipts. The comparison uses gas units with no ETH price, fiat conversion, human signing-time estimate, paid-provider rate, review cost or assumed labor saving. The separate layout-era M6 interrupted case measured **9,405,390 gas** for Unison over a retainer under different actions. Its retained dataset rechecked at 21 lifecycles and 45 orders. That premium answers a different buyer question and does not enter the wallet figures. Customer acceptance, buyer-specific A2/A3, independent security review and independent A6 reproduction remain open. [M6 results and scope](M6-COMPARISON.md)
+
+**Browser handoff.** The local transaction encodings, signed digests, confirmed effects, pinned estimates and invoice outputs can now serve as reference vectors for connected-wallet work. The current viewer still obtains a fixed local manifest and sends writes through demo controls. The next implementation needs these concrete pieces.
+
+- Resolve chain + vault on reload, authenticate the creation receipt and bindings, and recover an interrupted deployment. The prepared viewer expects `tokenA/tokenB` and a lens. The deployment record supplies `token0/token1` and constructor evidence.
+- Generate browser write, event and error ABIs alongside the existing read subset. Decode revision/hash, allowance, spender, recipient and bounds. Match EOA calldata and the Safe creation/CALL packages byte for byte against the operators. Keep fixture controls in the launcher.
+- Read wallet account, Safe owners/threshold, manager, executor and both nonce domains. Distinguish signed, submitted, replaced, outer revert, inner failure and verified product effects. Preserve a successful submission with inconclusive attribution for further verification.
+- Port the integer preview with historical block selection. Preserve the invoice verifier’s independent input pins and four outcomes across the browser boundary. The bounded archive scan and trace requirement matter when reopening an agreement on a different provider.
+
+The product artifact/selector/size check, generated viewer binding check and operator routing regression exited 0. AgreementVault remains 23,891 runtime bytes with 685 bytes of headroom. Earlier Safe fork, bidirectional depth, v1/v2 invoice challenge and mutation results retain their original scope. The initial sandboxed attempt stopped at local IPC startup. The first permitted attempt obtained the failed claim’s hash before its receipt became visible. The driver now waits for its mined receipt before attributing failure or gas.
+
 ### Delivery order
 
 1. Preserve the C1 regression baseline. This review found no demonstrated accounting or EOA closeout blocker requiring repair.
@@ -490,6 +560,6 @@ Fourteen file/provider challenges produced the expected field difference or inco
 4. Completed the [pinned Sepolia Safe operator rehearsal](#pinned-sepolia-safe-operator-rehearsal), including creation, consent, funding, opening, manager and trader actions, settlement and both failure-recovery branches.
 5. Completed the [read-only position preview and bidirectional core comparison](#isolated-position-trade-preview).
 6. Completed the [standalone funded-v1 invoice verifier](#independent-invoice-verification) and its tampering, unavailable-history and reorg checks. The [v2 coverage extension](#safe-and-unfunded-statement-coverage) verifies nested Safe creation and unfunded cancellation.
-7. Verify the combined lifecycle and remeasure added setup, Safe execution, failure/retry and payer gas, signing effort, preview/verification reads and archive requirements against the matched baseline.
+7. Completed the [matched wallet acceptance and costs](#matched-wallet-acceptance-and-costs) on two fresh owned local chains.
 8. Deliver the connected browser lifecycle and human-readable approvals against those verified paths.
 9. Polish, rehearse twice from clean setups and package the timed demonstration. A1, buyer-specific A2/A3, independent A6 and independent security review remain open. Public execution, hosting and outreach require separate authorization.
