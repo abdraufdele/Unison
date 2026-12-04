@@ -14,7 +14,7 @@ from deployment import signingEndpoint, verifyConstruction
 from environment import ROOT, contract, loadConfig, ownedChain, require
 from forgeSuite import deploy
 from safeDraft import createLocalSafe
-from safeTransaction import localInstance, localSignature, safeContract
+from safeTransaction import events, localInstance, localSignature, safeContract
 from verifyInvoice import InvoiceRPC, verifyFile
 from safeFunding import custodyAt
 from walletOperator import RestrictedReads, SepoliaOperator, SepoliaReads, hostedSession
@@ -25,12 +25,15 @@ class ForkReader(RestrictedReads, IPCProvider):
     methods = SepoliaReads.methods
 
 
-# Exercise receipt-local approvals against both real demo tokens with sibling tracing unavailable.
-def checkDirectAllowances(w, command, seed):
+# Exercise direct receipt attribution on the fork and preserve the lock for incomplete evidence.
+def checkDirectAllowances(w, command, seed, throughActivation=False):
     owner = seed["treasury"]
     actor = seed["manager"]
     command(owner, "open", vault=seed["addresses"]["vault"])
-    for kind, sender in (("accept", owner), ("accept", actor), ("approveA", owner), ("approveB", owner)):
+    actions = [("accept", owner), ("accept", actor), ("approveA", owner), ("approveB", owner)]
+    if throughActivation:
+        actions.extend((kind, owner) for kind in ("fund", "publishOpening", "activate"))
+    for kind, sender in actions:
         review = command(sender, "review", kind=kind, inputs={})["review"]
         intent = command(sender, "intent", id=review["id"])
         w.manager.request_blocking("evm_setAutomine", [False])
@@ -66,14 +69,44 @@ def checkDirectAllowances(w, command, seed):
                     summary = command(sender, "status")
                     require(summary["incomplete"] and summary["pendingHash"] == args["hash"]
                             and not summary["actions"], "Wrong allowance lost its journal lock.")
+            if kind == "publishOpening":
+                with patch("walletActions.verifyRuntime", side_effect=ValueError("Unverified reference runtime.")):
+                    try:
+                        command(sender, "submitted", **args)
+                    except ValueError as error:
+                        require(str(error) == "Unverified reference runtime.", "Unexpected reference diagnostic.")
+                    else:
+                        raise AssertionError("Unverified reference publication was accepted.")
+                    summary = command(sender, "status")
+                    require(summary["incomplete"] and summary["pendingHash"] == args["hash"]
+                            and not summary["actions"], "Unverified publication lost its lock.")
+            if kind in ("fund", "activate"):
+                # Withhold one genuine nested effect and require the journal to retain the submitted hash.
+                def incompleteEvents(event, mined, emitter):
+                    decoded = events(event, mined, emitter)
+                    missing = "Transfer" if kind == "fund" else "ModifyLiquidity"
+                    return decoded[:-1] if event.event_name == missing else decoded
+
+                with patch("walletActions.events", side_effect=incompleteEvents):
+                    try:
+                        command(sender, "submitted", **args)
+                    except ValueError as error:
+                        require("evidence differs" in str(error) or "position event differs" in str(error),
+                                "Unexpected nested effect diagnostic.")
+                    else:
+                        raise AssertionError("Missing nested effect was accepted.")
+                    summary = command(sender, "status")
+                    require(summary["incomplete"] and summary["pendingHash"] == args["hash"]
+                            and not summary["actions"], "Incomplete nested effect lost its lock.")
             state = command(sender, "submitted", **args)
             require(not state["pending"] and state["history"][-1]["result"] == "confirmed"
                     and state["history"][-1]["hash"] == args["hash"], "Exact receipt did not resolve its lock.")
-    require("fund" in state["actions"], "Both exact allowances are required for funding.")
+    expectedAction = "terminate" if throughActivation else "fund"
+    require(expectedAction in state["actions"], "Expected lifecycle action unavailable after reconciliation.")
 
 
 # Exercise wallet-reviewed envelopes on a disposable fork. Only the external fixture wallet can submit.
-def checkFork(useSafe, browser, allowancesOnly=False):
+def checkFork(useSafe, browser, allowancesOnly=False, openingOnly=False):
     c = loadConfig("sepolia", None)
     with tempfile.TemporaryDirectory(dir=ROOT/".local/ops") as temp, ownedChain(c) as w:
         localInstance(w)
@@ -116,9 +149,9 @@ def checkFork(useSafe, browser, allowancesOnly=False):
                 fields["context"] = operator.context()
             return operator.handle(dict(command=name, actor=actor, **fields))
 
-        if allowancesOnly:
-            checkDirectAllowances(w, command, seed)
-            print("A/B approval event, allowance and pending-lock checks passed.", flush=True)
+        if allowancesOnly or openingOnly:
+            checkDirectAllowances(w, command, seed, openingOnly)
+            print("Direct receipt checks passed through", "activation" if openingOnly else "both allowances", flush=True)
             return
         if browser:
             runHostedBrowser(operator, folder, signingEndpoint(w), dict(seed, treasury=treasury, safeLocal=profile), port)
@@ -178,7 +211,8 @@ if __name__ == "__main__":
     parser.add_argument("--safe", action="store_true")
     parser.add_argument("--browser", action="store_true")
     parser.add_argument("--allowances-only", action="store_true")
+    parser.add_argument("--opening-only", action="store_true")
     args = parser.parse_args()
-    if args.allowances_only and (args.safe or args.browser):
-        parser.error("--allowances-only exercises the direct operator route")
-    checkFork(args.safe, args.browser, args.allowances_only)
+    if (args.allowances_only or args.opening_only) and (args.safe or args.browser):
+        parser.error("Focused attribution checks require the direct operator route")
+    checkFork(args.safe, args.browser, args.allowances_only, args.opening_only)

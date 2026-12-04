@@ -258,6 +258,57 @@ def verifyDirectAllowance(w, m, review, receipt, block):
             "Missing or incorrect token Approval event.")
 
 
+# Prove each transfer from the exact DemoToken runtime and its transaction-local Transfer events.
+def verifyDemoTransfers(w, m, role, receipt, legs):
+    token = contract(w, "DemoToken", m["addresses"][role])
+    code = w.eth.get_code(token.address, receipt.blockNumber)
+    require(code == Web3.to_bytes(hexstr=artifact("DemoToken")["deployedBytecode"]["object"])
+            and Web3.to_hex(Web3.keccak(code)) == m["runtime"][role]["keccak256"], "Unrecognized transfer token runtime.")
+    expected = [{"from": sender, "to": recipient, "value": amount} for sender, recipient, amount in legs]
+    require(events(token.events.Transfer, receipt, token.address) == expected, "Token transfer evidence differs.")
+
+
+# Bind the mock funding or opening call to the reviewed terms and prove its nested effects in this receipt.
+def verifyDirectOpeningAction(w, m, review, receipt, block):
+    a = m["addresses"]
+    vault = contract(w, "AgreementVault", a["vault"])
+    terms = vault.functions.currentTerms().call(block_identifier=block.number)
+    kind = review["kind"]
+    require(review["vault"] == terms.vault == vault.address and review["treasury"] == m["treasury"] == terms.treasury
+            and int(review["revision"]) == terms.revision and terms.bindings.token0 == a["token0"]
+            and terms.bindings.token1 == a["token1"] and terms.bindings.escrow == a["escrow"]
+            and terms.bindings.poolManager == a["core"] and terms.bindings.hook == a["hook"]
+            and Web3.to_hex(vault.functions.termsHash().call(block_identifier=block.number)) == review["termsHash"],
+            "Funding or opening terms differ from the review.")
+    if kind == "publishOpening":
+        ref = contract(w, "DemoReference", a["adapter"])
+        verifyRuntime(w, "DemoReference", ref.address)
+        require(ref.address == terms.bindings.referenceSource == terms.bindings.referenceAdapter
+                and Web3.to_hex(Web3.keccak(w.eth.get_code(ref.address, block.number))) == m["runtime"]["adapter"]["keccak256"]
+                and ref.functions.publisher().call(block_identifier=block.number) == review["sender"]
+                and not receipt.logs, "Manual reference runtime, publisher or receipt differs.")
+        verifyDirectCall(w, m, review, receipt, block, ref.address, ref.functions.refresh()._encode_transaction_data())
+        return
+    require(review["sender"] == terms.treasury, "Expected direct treasury call.")
+    fn = getattr(vault.functions, kind)(review["termsHash"])
+    verifyDirectCall(w, m, review, receipt, block, vault.address, fn._encode_transaction_data())
+    if kind == "fund":
+        p = terms.parameters
+        require(len(receipt.logs) == 5, "Expected three transfers, escrow credit and vault funding.")
+        verifyDemoTransfers(w, m, "token0", receipt, [(terms.treasury, vault.address, p.inventory0)])
+        verifyDemoTransfers(w, m, "token1", receipt, [(terms.treasury, vault.address, p.inventory1),
+                                                      (terms.treasury, a["escrow"], p.budget)])
+    else:
+        activated, = events(vault.events.Activated, receipt, vault.address)
+        core = contract(w, "PoolManager", a["core"])
+        position = dict(id=activated["poolId"], sender=vault.address, tickLower=activated["lower"],
+                        tickUpper=activated["upper"], liquidityDelta=activated["liquidity"], salt=activated["salt"])
+        require(events(core.events.ModifyLiquidity, receipt, core.address) == [position],
+                "Core position event differs from the activated position.")
+        for role, amount in (("token0", activated["amount0"]), ("token1", activated["amount1"])):
+            verifyDemoTransfers(w, m, role, receipt, [(vault.address, core.address, amount)])
+
+
 # Attribute a mined operation to its reviewed envelope, branching on the actual Safe inner result first.
 def confirmEffects(w, c, m, review, receipt):
     block = w.eth.get_block(receipt.blockNumber)
@@ -274,6 +325,9 @@ def confirmEffects(w, c, m, review, receipt):
     if (m["network"] == "sepolia" and kind in ("approveA", "approveB", "revokeA", "revokeB")
             and "transaction" not in review and receipt.status == 1):
         verifyDirectAllowance(w, m, review, receipt, block)
+    elif (m["network"] == "sepolia" and kind in ("fund", "publishOpening", "activate")
+          and "transaction" not in review and receipt.status == 1):
+        verifyDirectOpeningAction(w, m, review, receipt, block)
     else:
         checkSiblings(w, m, block, receipt)
     outcome = "success" if receipt.status else "outer-revert"
