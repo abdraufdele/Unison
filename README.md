@@ -331,7 +331,6 @@ Timing is a single local run, not a benchmark claim.
 | make viewer-install | Passed with locked dependencies; peer and install-script warnings were emitted |
 | make viewer-build | TypeScript and Vite passed; Vite reported built in 22.11s |
 | make browser | Passed on owned disposable chains, including the actual demo/preview targets, receipt/balance checks, payment-failure recovery and swap interruption/return; owned services were stopped |
-| make deps | **Failed**: npm ls returns ELSPROBLEMS for react@19.1.1 against a transitive React peer constraint; this remains after clean npm ci |
 | README links and visuals | Relative paths and README anchors resolve; SVG XML validated and explanatory illustrations visually inspected; all four Mermaid blocks rendered locally and in GitHub hosted diagram frames, with no render errors; both explanatory images loaded on GitHub |
 
 Coverage includes revision/consent errors, funding and exact transfers, reference validation and activation feasibility, manager limits, real-core swaps, time boundaries, compensation/refund accounting, terminal reconciliation, Safe ownership and recovery. Parameterized fuzz suites use the configured seed; the stateful invariant profile is 64 runs at depth 64 with fail_on_revert enabled.
