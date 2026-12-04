@@ -3,7 +3,7 @@ import copy
 
 from web3 import Web3
 
-from environment import artifact, contract, require, verifyRuntime
+from environment import artifact, contract, groupedReads, require, verifyRuntime
 from lifecycle import prepareAction, wire
 from safeAccept import checkSiblings, verifyReceipt
 from safeCloseout import CLOSEOUT, DIRECT, closeAction, comparableClose, rightsAt, verifyClose
@@ -39,8 +39,7 @@ def actionChoices(w, m, actor, block):
         authorized = treasury if kind in ("create vault", "bind actual custody") else executor
         return ([kind] if authorized else []), f"{'Treasury' if kind in ('create vault', 'bind actual custody') else 'Deployment executor'} must {kind}."
     v = contract(w, "AgreementVault", m["addresses"]["vault"]).functions
-    t = v.currentTerms().call(block_identifier=block.number)
-    phase = v.state().call(block_identifier=block.number)
+    t, phase = groupedReads(w, [v.currentTerms(), v.state()], lambda fn: fn.call(block_identifier=block.number))
     c = custodyAt(w, m, block.number)
     actions = []
     before = block.timestamp < t.activationCutoff
@@ -140,8 +139,8 @@ def proposalAt(w, c, seed, m, kind, actor, inputs, reviewedTime=None):
         meta.update(parameters=wire(terms.parameters), description=kind, bindings=a.copy())
     else:
         v = contract(w, "AgreementVault", a["vault"]).functions
-        terms = v.currentTerms().call(block_identifier=block.number)
-        digest = Web3.to_hex(v.termsHash().call(block_identifier=block.number))
+        terms, termsHash = groupedReads(w, [v.currentTerms(), v.termsHash()], lambda fn: fn.call(block_identifier=block.number))
+        digest = Web3.to_hex(termsHash)
         require(terms.bindings.referenceAdapter == terms.bindings.referenceSource == a["adapter"],
                 "The reference changed outside this journal. Reopen verified current evidence.")
         meta.update(vault=a["vault"], revision=str(terms.revision), termsHash=digest)
@@ -340,7 +339,8 @@ def confirmEffects(w, c, m, review, receipt):
     if outcome == "success" and kind in STEPS:
         finishCreation(w, c, m, kind, receipt)
     elif kind not in STEPS:
-        before, after = [custodyAt(w, m, h) for h in (n-1, n)]
+        if kind != "publishOpening" or outcome != "success":
+            before, after = [custodyAt(w, m, h) for h in (n-1, n)]
         v = contract(w, "AgreementVault", m["addresses"]["vault"])
         if kind in CLOSEOUT:
             verifyClose(w, m, review, receipt, before, after, outcome == "success")

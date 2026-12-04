@@ -5,7 +5,7 @@ import copy
 from web3 import Web3
 from web3.exceptions import ContractLogicError
 
-from environment import contract, require
+from environment import contract, groupedReads, require
 from lifecycle import wire
 from safeTransaction import events
 
@@ -32,21 +32,22 @@ def custodyAt(w, m, block):
     a = m["addresses"]
     v = contract(w, "AgreementVault", a["vault"]).functions
     escrow = contract(w, "CompensationEscrow", a["escrow"]).functions
-    # Keep base units as integers until rendering the operator's evidence.
-    def read(fn):
-        return fn.call(block_identifier=block)
-
-    state = {"principal": [read(v.fundedPrincipal0()), read(v.fundedPrincipal1())],
-             "budget": read(escrow.fundedBudget()), "start": read(v.start()), "end": read(v.scheduledEnd()),
-             "position": Web3.to_hex(read(v.positionId())), "managerRevision": read(v.managerAcceptedRevision()),
-             "balances": {}, "allowances": [], "escrowAllowances": []}
     holders = {"safe": m["treasury"], "manager": m["manager"], **{k: a[k] for k in ("vault", "escrow", "core")}}
-    for asset in ("token0", "token1"):
+    calls = {"principal0": v.fundedPrincipal0(), "principal1": v.fundedPrincipal1(), "budget": escrow.fundedBudget(),
+             "start": v.start(), "end": v.scheduledEnd(), "position": v.positionId(), "managerRevision": v.managerAcceptedRevision()}
+    assets = ("token0", "token1")
+    for asset in assets:
         token = contract(w, "CustodyToken", a[asset]).functions
-        state["balances"][asset] = {k: read(token.balanceOf(addr)) for k, addr in holders.items()}
-        state["allowances"].append(read(token.allowance(m["treasury"], a["vault"])))
-        state["escrowAllowances"].append(read(token.allowance(m["treasury"], a["escrow"])))
-    return state
+        calls.update({(asset, key): token.balanceOf(owner) for key, owner in holders.items()})
+        for spender in ("vault", "escrow"):
+            calls[asset, "allowance", spender] = token.allowance(m["treasury"], a[spender])
+    values = dict(zip(calls, groupedReads(w, calls.values(), lambda fn: fn.call(block_identifier=block)), strict=True))
+    return dict(principal=[values["principal0"], values["principal1"]], budget=values["budget"],
+                start=values["start"], end=values["end"], position=Web3.to_hex(values["position"]),
+                managerRevision=values["managerRevision"],
+                balances={asset: {k: values[asset, k] for k in holders} for asset in assets},
+                allowances=[values[asset, "allowance", "vault"] for asset in assets],
+                escrowAllowances=[values[asset, "allowance", "escrow"] for asset in assets])
 
 
 # Derive the only supported token/spender and vault calls from the verified terms and live funding rights.

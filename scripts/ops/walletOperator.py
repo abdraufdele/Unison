@@ -58,6 +58,7 @@ class WalletReads(RestrictedReads, IPCProvider):
 
 class SepoliaReads(RestrictedReads, OperatorRpc):
     """Fixed upstream, no signing, RPC passthrough, unlocked accounts or node administration."""
+    batchWalletReads = True
     methods = READ_METHODS - {"anvil_metadata", "web3_clientVersion"}
 
 

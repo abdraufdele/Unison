@@ -23,6 +23,7 @@ from walletOperator import RestrictedReads, SepoliaOperator, SepoliaReads, hoste
 class ForkReader(RestrictedReads, IPCProvider):
     """Test-only socket with exactly the restricted public adapter's read vocabulary."""
     methods = SepoliaReads.methods
+    batchWalletReads = SepoliaReads.batchWalletReads
 
 
 # Exercise direct receipt attribution on the fork and preserve the lock for incomplete evidence.

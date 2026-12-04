@@ -9,7 +9,7 @@ from pathlib import Path
 from hexbytes import HexBytes
 import rlp
 from web3 import Web3, IPCProvider
-from environment import PRODUCT, artifact, contract, endpointId, require, verifyRuntime
+from environment import PRODUCT, artifact, checkRuntimeCode, contract, endpointId, groupedReads, require, verifyRuntime
 
 
 # Replace the current journal atomically after each receipt or intent.
@@ -170,11 +170,13 @@ def validateDeploymentBindings(w, c, m):
     plan = m["create2"]
     require(plan["factory"] == a["factory"] and plan["address"] == a["hook"] and plan["flags"] == "0x840",
             "recorded hook plan mismatch")
+    block = w.eth.get_block("latest")
+    codes = dict(zip(a, groupedReads(w, a.values(), lambda addr: w.eth.get_code(addr, block.number)), strict=True))
     for role, name in deploymentArtifacts(m).items():
-        verifyRuntime(w, name, a[role])
-    require(Web3.to_hex(Web3.keccak(w.eth.get_code(a["core"]))) == m["coreHash"], "core identity mismatch")
+        checkRuntimeCode(name, codes[role])
+    require(Web3.to_hex(Web3.keccak(codes["core"])) == m["coreHash"], "core identity mismatch")
     if c["network"] == "local":
-        verifyRuntime(w, "PoolManager", a["core"])
+        checkRuntimeCode("PoolManager", codes["core"])
     else:
         require(
             a["core"].lower() == c["core"].lower() and m["coreHash"] == c["coreHash"], "wrong official core"
@@ -196,7 +198,11 @@ def validateDeploymentBindings(w, c, m):
     v = contract(w, "AgreementVault", a["vault"]).functions
     h = contract(w, "ServiceHook", a["hook"]).functions
     e = contract(w, "CompensationEscrow", a["escrow"]).functions
-    terms = v.currentTerms().call()
+    calls = [v.currentTerms(), h.vault(), h.poolManager(), e.vault(), e.managerRecipient(),
+             e.treasuryRecipient(), e.paymentToken(), h.poolId()]
+    calls.extend(contract(w, "CustodyToken", a[role]).functions.decimals() for role in ("token0", "token1"))
+    terms, hookVault, core, escrowVault, manager, treasury, token, poolId, decimalsA, decimalsB = groupedReads(
+        w, calls, lambda fn: fn.call(block_identifier=block.number))
     require(
         terms.chainId == w.eth.chain_id
         and terms.activationCutoff == terms.createdAt + 86400
@@ -215,36 +221,36 @@ def validateDeploymentBindings(w, c, m):
         if terms.revision == 2:
             require(terms.bindings.referenceAdapter == a["adapter"]
                     and terms.bindings.referenceSource == m["referenceSource"]
-                    and Web3.to_hex(v.termsHash().call()) == m["termsHash"], "initial reference or terms mismatch")
+                    and Web3.to_hex(v.termsHash().call(block_identifier=block.number)) == m["termsHash"], "initial reference or terms mismatch")
         if not m["fixtureAssets"]:
             for role in ("token0", "token1", "adapter", "source"):
                 addr = a[role] if role != "source" else m["referenceSource"]
                 require(addr == Web3.to_checksum_address(c[role]) and
-                        Web3.to_hex(Web3.keccak(w.eth.get_code(addr))) == c[role + "Hash"], "external dependency mismatch")
+                        Web3.to_hex(Web3.keccak(w.eth.get_code(addr, block.number))) == c[role + "Hash"], "external dependency mismatch")
     elif m.get("creationWorkflow") == "browser-sepolia":
         require(terms.bindings.referenceAdapter == a["adapter"] == terms.bindings.referenceSource, "wrong manual reference")
     else:
-        verifyRuntime(w, "MockOpeningReferenceAdapter", terms.bindings.referenceAdapter)
+        checkRuntimeCode("MockOpeningReferenceAdapter", w.eth.get_code(terms.bindings.referenceAdapter, block.number))
     require(
-        h.vault().call() == a["vault"]
-        and h.poolManager().call() == a["core"]
-        and e.vault().call() == a["vault"]
-        and e.managerRecipient().call() == m["manager"]
-        and e.treasuryRecipient().call() == m["treasury"]
-        and e.paymentToken().call() == a["token1"],
+        hookVault == a["vault"]
+        and core == a["core"]
+        and escrowVault == a["vault"]
+        and manager == m["manager"]
+        and treasury == m["treasury"]
+        and token == a["token1"],
         "custody mismatch",
     )
     key = (a["token0"], a["token1"], 3000, 60, a["hook"])
     pool = Web3.keccak(w.codec.encode(["address", "address", "uint24", "int24", "address"], key))
-    require(h.poolId().call() == pool and int(a["hook"], 16) & 0x3FFF == 0x840, "hook pool or mask mismatch")
-    for role in ("token0", "token1"):
-        require(contract(w, "CustodyToken", a[role]).functions.decimals().call() == 6, "wrong token scale")
+    require(poolId == pool and int(a["hook"], 16) & 0x3FFF == 0x840, "hook pool or mask mismatch")
+    require(decimalsA == decimalsB == 6, "wrong token scale")
     require(int(a["token0"], 16) < int(a["token1"], 16), "token ordering mismatch")
-    for role, address in a.items():
+    for role in a:
         require(
-            Web3.to_hex(Web3.keccak(w.eth.get_code(address))) == m["runtime"][role]["keccak256"],
+            Web3.to_hex(Web3.keccak(codes[role])) == m["runtime"][role]["keccak256"],
             "runtime changed",
         )
+    require(w.eth.get_block(block.number).hash == block.hash, "Deployment binding block changed.")
 
 
 # Verify historical CREATE inputs and the authenticated factory install against their canonical receipts.
