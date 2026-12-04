@@ -6,12 +6,12 @@
 
 ![Status: Solidity 0.8.26, 131 tests passed in the dated verification run, mock testnet deployment, unaudited prototype](docs/assets/status.svg)
 
-[Judge summary](#judge-summary) · [Mechanism](#9-core-mechanism) · [Run it](#setup) · [Addresses](#15-deployed-addresses-and-transactions) · [Demo](#16-demo-video-and-live-app)
+[Judge summary](#judge-summary) · [Mechanism](#8-core-mechanism) · [Run it](#setup) · [Addresses](#14-deployed-addresses-and-transactions) · [Demo](#15-demo-video-and-live-app)
 
 ## Judge summary
 
 - **Built:** revision-bound consent, exact funding, bounded manager operations, a position-specific service clock, separate compensation, independent treasury closeout, and a contract-backed viewer/wallet workspace.
-- **Fresh verification, 4 December 2026:** 131 Foundry tests passed across 19 suites; zero failures or skips. See [testing](#13-testing-and-verification).
+- **Fresh verification, 4 December 2026:** 131 Foundry tests passed across 19 suites; zero failures or skips. See [testing](#12-testing-and-verification).
 - **Public evidence:** the retained Unichain Sepolia record and journal establish mock deployment, both acceptances, funding and manual reference publication. They do **not** establish public activation or earned compensation.
 - **Local evidence:** complete lifecycle scenarios include earning, blocked compensation payment, independent principal recovery, protected unpaid earnings and terminal refunds. Local/fork evidence is distinct from public transactions.
 - **Scope:** one treasury, one manager, one ordered pair, one fixed-fee pool, one active position and one fixed period. No token issuance, shares, AI manager, marketplace or renewal.
@@ -24,20 +24,19 @@ The browser's treasury and manager addresses in the recorded public demo are two
 2. [The problem](#2-the-problem)
 3. [The solution](#3-the-solution)
 4. [Why a v4 hook and the design contribution](#4-why-a-v4-hook-and-the-design-contribution)
-5. [UHI11 theme](#5-uhi11-theme)
-6. [Architecture](#6-architecture)
-7. [Actor flows](#7-actor-flows)
-8. [Hook permissions](#8-hook-permissions)
-9. [Core mechanism](#9-core-mechanism)
-10. [Contract and folder map](#10-contract-and-folder-map)
-11. [Integrations](#11-integrations)
-12. [Security](#12-security)
-13. [Testing and verification](#13-testing-and-verification)
-14. [Setup, build and deployment](#setup)
-15. [Addresses and transactions](#15-deployed-addresses-and-transactions)
-16. [Video and live app](#16-demo-video-and-live-app)
-17. [Limitations and roadmap](#17-known-limitations-and-roadmap)
-18. [Team and licenses](#18-team-and-licenses)
+5. [Architecture](#5-architecture)
+6. [Actor flows](#6-actor-flows)
+7. [Hook permissions](#7-hook-permissions)
+8. [Core mechanism](#8-core-mechanism)
+9. [Contract and folder map](#9-contract-and-folder-map)
+10. [Integrations](#10-integrations)
+11. [Security](#11-security)
+12. [Testing and verification](#12-testing-and-verification)
+13. [Setup, build and deployment](#setup)
+14. [Addresses and transactions](#14-deployed-addresses-and-transactions)
+15. [Video and live app](#15-demo-video-and-live-app)
+16. [Limitations and roadmap](#16-known-limitations-and-roadmap)
+17. [Team and licenses](#17-team-and-licenses)
 
 ## 2. The problem
 
@@ -67,15 +66,7 @@ The design contribution is the combination of position-linked service measuremen
 
 In the [matched local comparison](docs/M6-COMPARISON.md), the two managed arrangements delivered the same liquidity, fills and fees. Unison changed payment settlement in interrupted cases and added cost. A refund redistributes the budget; it is not by itself new joint economic value. Buyer-specific justification remains open.
 
-## 5. UHI11 theme
-
-Project ID recorded in the repository: **HK-UHI11-1275**.
-
-The chat identifies **Active Management / Curation** as the intended category. The implementation fits through bounded management of a treasury-owned v4 position and payment tied to an explicit service condition. It does not implement an automated trading strategy or a marketplace.
-
-**TODO:** confirm the exact official theme wording and submission requirements against the organizer's checklist. That checklist was not supplied with this README request. The repository's [judge questions](docs/M8-JUDGE.md) and [submission checklist](docs/M8-SUBMISSION.md) are preparation records, not proof of organizer acceptance.
-
-## 6. Architecture
+## 5. Architecture
 
 An externally owned account (EOA) is a normal wallet account. A Safe is a threshold smart account; the tested Safe flows require their configured owners to authorize actions.
 
@@ -145,7 +136,7 @@ sequenceDiagram
 
 Private helper calls are shown to explain ordering. Treasury `exitLiquidity` is a separate terminal path, not a manager adjustment.
 
-## 7. Actor flows
+## 6. Actor flows
 
 | Actor | Built flow | Boundary |
 | --- | --- | --- |
@@ -176,7 +167,7 @@ stateDiagram-v2
 
 These are the actual `AgreementVault.State` names. Terminal states still permit recovery, claims and refunds. Expiry is effective by time even before `finalizeExpiry` persists the close. Passing the activation cutoff alone does not turn an unactivated vault into `Expired`; it prevents activation and makes cancellation permissionless.
 
-## 8. Hook permissions
+## 7. Hook permissions
 
 The constructor requires exactly **0x0840**: `BEFORE_ADD_LIQUIDITY_FLAG | AFTER_SWAP_FLAG`. CREATE2 salt mining is required to obtain the matching address bits.
 
@@ -189,7 +180,7 @@ The constructor requires exactly **0x0840**: `BEFORE_ADD_LIQUIDITY_FLAG | AFTER_
 
 The pool uses a fixed fee of 3,000 pips (0.3%). Unison does not dynamically change fees. Hooks and pool bindings cannot be detached from the existing pool after termination.
 
-## 9. Core mechanism
+## 8. Core mechanism
 <a id="how-one-second-becomes-payable"></a>
 
 A **tick** is v4's discrete price index. **Liquidity L** is the pool's raw liquidity measure, not a dollar value. A position is identified by pool ID, vault owner, lower/upper ticks and salt.
@@ -261,7 +252,7 @@ terminal refundable = 100 - 60 = 40 B
 
 If manager payment fails, the failed call rolls back its payment accounting. Treasury principal exit and the 40 B refund remain separate. A later successful claim pays the unchanged 20 B reserve. See the [recorded local payment failure journey](docs/LOCAL-VIEWER.md#run-the-payment-failure-journey).
 
-## 10. Contract and folder map
+## 9. Contract and folder map
 
 | Path | Role |
 | --- | --- |
@@ -281,7 +272,7 @@ If manager payment fails, the failed call rolls back its payment accounting. Tre
 | [docs/](docs/) | Specifications, runbooks, evidence, reviewer/submission checklists |
 | [experiments/](experiments/) | Preserved M1 and matched comparison evidence; not a full-product claim |
 
-## 11. Integrations
+## 10. Integrations
 
 **Formal partnerships: none evidenced.** The following are implemented dependencies/integrations, not endorsements or prize eligibility claims. Links point to inspected lines at the code revision reviewed for this README.
 
@@ -294,7 +285,7 @@ If manager payment fails, the failed call rolls back its payment accounting. Tre
 
 The configured connector is installed/injected wallet discovery, including EIP-6963. WalletConnect/mobile and a Safe App connector are not configured merely because transitive packages are installed. No production oracle integration is shipped: `DemoReference.refresh()` is a publisher-restricted fixed parity timestamp refresh on supported demo chains.
 
-## 12. Security
+## 11. Security
 
 **Experimental and unaudited.** Tests are evidence for their exercised scenarios, not a security audit.
 
@@ -318,7 +309,7 @@ The hook must remain paired with the verified vault. Manager removal is enforced
 
 No guarantee is made of recovering the original token quantities or their original market value. `withdrawIdle` pays both token legs atomically; a failed principal-token transfer remains a principal recovery constraint.
 
-## 13. Testing and verification
+## 12. Testing and verification
 
 Fresh execution on **4 December 2026**, against code revision `f619e7257674e5947d2a6ba2dcde7c1a9b44dc29` before this documentation edit:
 
@@ -349,7 +340,7 @@ Coverage includes revision/consent errors, funding and exact transfers, referenc
 
 Historical [mutation evidence](docs/TECHNICAL-RECHECK.md#mutation-replay) records detection of omitted old-state checkpoints, stolen earned reserves, post-expiry management and payment-dependent principal exit. The historical mutations were not rerun during this README task. The browser rehearsal was rerun successfully as recorded above. [Independent rehearsal checklist](docs/A6-REVIEWER.md) remains separate from author tests.
 
-## 14. Setup, build and deployment
+## 13. Setup, build and deployment
 <a id="setup"></a>
 
 ### Provisioned development environment
@@ -408,7 +399,7 @@ For wallet-driven ordinary-account and Safe local flows, see [wallet lifecycle i
 
 The backend entry point is `scripts/ops/walletOperator.py --sepolia`; it requires the mined manifest, actual vault, trusted creation anchor hash and a private local journal path. See its `--help` and [participant rehearsal](docs/PARTICIPANT-REHEARSAL.md). It defaults to loopback port 4174. Wallet review, simulation and receipt reconciliation happen before/after separately approved wallet submission.
 
-For the retained public fixture, use the [manifest below](#15-deployed-addresses-and-transactions), vault address and anchor block hash. An RPC provider must support its historical reads and required verification methods. A provider error is not permission to clear a pending transaction lock.
+For the retained public fixture, use the [manifest below](#14-deployed-addresses-and-transactions), vault address and anchor block hash. An RPC provider must support its historical reads and required verification methods. A provider error is not permission to clear a pending transaction lock.
 
 ### Deployment entry points
 
@@ -426,7 +417,7 @@ make foundry-broadcast-sepolia CONFIG=.local/ops/reviewed-sepolia.json MANIFEST=
 
 It spends test ETH and creates a new agreement. Do not run it to resume the existing agreement. Never put signing keys, credential-bearing RPC URLs or .env values in Git or frontend code.
 
-## 15. Deployed addresses and transactions
+## 14. Deployed addresses and transactions
 
 **Unichain Sepolia, chain ID 1301; mock assets and manual parity reference.** These addresses come from the retained [deployment manifest](config/deployments/unichain-sepolia-mock.json), not from a simulation address or a new live query.
 
@@ -456,7 +447,7 @@ The retained funding record reconciles 2,000 A + 2,000 B in the vault, 100 B cre
 
 **TODO:** add confirmed public activation, compensation and closeout receipts if those actions are completed. Public activation is not claimed here. **TODO:** record actual explorer source-verification status; explorer links alone do not prove verified source.
 
-## 16. Demo video and live app
+## 15. Demo video and live app
 
 | Item | Status |
 | --- | --- |
@@ -469,7 +460,7 @@ The retained funding record reconciles 2,000 A + 2,000 B in the vault, 100 B cre
 
 The generated PNG brand assets remain in [docs/assets/](docs/assets/). This README uses original explanatory SVGs, which are diagrams rather than app screenshots.
 
-## 17. Known limitations and roadmap
+## 16. Known limitations and roadmap
 
 **Built but bounded:** fixed C1 constants, one period, one pair and direct vault-owned position; six-decimal exact-transfer tokens; fixed recipients; mock parity reference; installed/injected wallet support; tested ordinary-account and Safe flows.
 
@@ -479,7 +470,7 @@ The generated PNG brand assets remain in [docs/assets/](docs/assets/). This READ
 
 **TODO:** independent A6 reviewer identity, date and results. **TODO:** customer decisions and cost justification. These are not replaced by author-run tests.
 
-## 18. Team and licenses
+## 17. Team and licenses
 <a id="reuse-and-licenses"></a>
 
 Repository maintainer: [@abdraufdele](https://github.com/abdraufdele). **TODO:** confirm the preferred public team names, roles and contact links; Git author metadata alone is not a team roster.
