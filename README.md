@@ -4,7 +4,7 @@
 
 ![Unison architecture: treasury principal in AgreementVault, service measured by ServiceHook, and manager pay in CompensationEscrow](docs/assets/banner.svg)
 
-**Solidity 0.8.26** · **Unichain Sepolia mock deployment** · **Experimental prototype** · **No audit claimed**
+![Status: Solidity 0.8.26, 131 tests passed in the dated verification run, mock testnet deployment, unaudited prototype](docs/assets/status.svg)
 
 [Judge summary](#judge-summary) · [Mechanism](#9-core-mechanism) · [Run it](#setup) · [Addresses](#15-deployed-addresses-and-transactions) · [Demo](#16-demo-video-and-live-app)
 
@@ -341,7 +341,7 @@ Timing is a single local run, not a benchmark claim.
 | make viewer-build | TypeScript and Vite passed; Vite reported built in 22.11s |
 | make browser | Passed on owned disposable chains, including the actual demo/preview targets, receipt/balance checks, payment-failure recovery and swap interruption/return; owned services were stopped |
 | make deps | **Failed**: npm ls returns ELSPROBLEMS for react@19.1.1 against a transitive React peer constraint; this remains after clean npm ci |
-| README links and visuals | Relative file paths resolve; both SVGs parsed and were visually inspected; all four Mermaid blocks rendered locally with Mermaid 11.12.0 |
+| README links and visuals | Relative paths and README anchors resolve; SVG XML validated and explanatory illustrations visually inspected; all four Mermaid blocks rendered locally and in GitHub hosted diagram frames, with no render errors; both explanatory images loaded on GitHub |
 
 Coverage includes revision/consent errors, funding and exact transfers, reference validation and activation feasibility, manager limits, real-core swaps, time boundaries, compensation/refund accounting, terminal reconciliation, Safe ownership and recovery. Parameterized fuzz suites use the configured seed; the stateful invariant profile is 64 runs at depth 64 with fail_on_revert enabled.
 
