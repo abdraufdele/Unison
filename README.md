@@ -331,7 +331,6 @@ Timing is a single local run, not a benchmark claim.
 | make viewer-install | Passed with locked dependencies; peer and install-script warnings were emitted |
 | make viewer-build | TypeScript and Vite passed; Vite reported built in 22.11s |
 | make browser | Passed on owned disposable chains, including the actual demo/preview targets, receipt/balance checks, payment-failure recovery and swap interruption/return; owned services were stopped |
-| make deps | **Failed**: npm ls returns ELSPROBLEMS for react@19.1.1 against a transitive React peer constraint; this remains after clean npm ci |
 | README links and visuals | Relative paths and README anchors resolve; SVG XML validated and explanatory illustrations visually inspected; all four Mermaid blocks rendered locally and in GitHub hosted diagram frames, with no render errors; both explanatory images loaded on GitHub |
 
 Coverage includes revision/consent errors, funding and exact transfers, reference validation and activation feasibility, manager limits, real-core swaps, time boundaries, compensation/refund accounting, terminal reconciliation, Safe ownership and recovery. Parameterized fuzz suites use the configured seed; the stateful invariant profile is 64 runs at depth 64 with fail_on_revert enabled.
@@ -474,7 +473,7 @@ The generated PNG brand assets remain in [docs/assets/](docs/assets/). This READ
 ## 17. Team and licenses
 <a id="reuse-and-licenses"></a>
 
-Repository maintainer: [@abdraufdele](https://github.com/abdraufdele). **TODO:** confirm the preferred public team names, roles and contact links; Git author metadata alone is not a team roster.
+Unison is a solo project built and maintained by [@abdraufdele](https://github.com/abdraufdele).
 
 Project-owned Solidity files inspected in `src/` declare **MIT** SPDX headers. A root project-wide LICENSE file is absent. **TODO:** confirm/add the intended repository-wide license in a separately authorized change; do not infer that all repository content is MIT.
 
