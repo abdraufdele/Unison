@@ -474,7 +474,7 @@ The generated PNG brand assets remain in [docs/assets/](docs/assets/). This READ
 ## 17. Team and licenses
 <a id="reuse-and-licenses"></a>
 
-Repository maintainer: [@abdraufdele](https://github.com/abdraufdele). **TODO:** confirm the preferred public team names, roles and contact links; Git author metadata alone is not a team roster.
+Unison is a solo project built and maintained by [@abdraufdele](https://github.com/abdraufdele).
 
 Project-owned Solidity files inspected in `src/` declare **MIT** SPDX headers. A root project-wide LICENSE file is absent. **TODO:** confirm/add the intended repository-wide license in a separately authorized change; do not infer that all repository content is MIT.
 
