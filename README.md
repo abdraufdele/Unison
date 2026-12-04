@@ -1,5 +1,7 @@
 # Unison
 
+![Unison: Defined terms. Measured service. Earned pay. UHI11 Hookathon](docs/assets/banner.png)
+
 A treasury hires one manager for 300 seconds in one fixed-fee Uniswap v4 pool. It puts 2,000 mock A and 2,000 mock B under bounded management and funds a separate 100 B pay budget. **A second earns pay when the vault’s one position covers the fixed opening band, meets the minimum liquidity and contains the pool’s actual stored tick.** An unattended position can earn every second.
 
 The hook observes third-party swaps as they happen and admits a vault-authorized liquidity addition once. In one local closeout, **180 qualifying seconds in a 300-second period earned 60 B**. The manager had received 40 B when the next claim failed. The treasury still withdrew its assets and collected a 40 B refund. Escrow kept the remaining 20 B owed to the manager and paid it when the route reopened. Inspect the two failed receipts and the withdrawals at blocks 29–36. [Payment run](docs/LOCAL-VIEWER.md#run-the-payment-failure-journey)
