@@ -451,7 +451,7 @@ The retained funding record reconciles 2,000 A + 2,000 B in the vault, 100 B cre
 
 | Item | Status |
 | --- | --- |
-| Demo video | **TODO:** final accessible URL and measured duration |
+| Demo video | [Watch the Unison demo on YouTube](https://youtu.be/vGi6Fv86N6s) · **TODO:** record measured duration |
 | Public hosted app | **TODO:** deployed URL and access check; loopback is not a hosted app |
 | Existing local app | Reproducible on the operator's machine using the setup above |
 | Public wallet workspace | Local backend serves the Unichain Sepolia agreement; requires the matching manifest, anchor and journal |
