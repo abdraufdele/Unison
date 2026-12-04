@@ -475,8 +475,6 @@ The generated PNG brand assets remain in [docs/assets/](docs/assets/). This READ
 
 Unison is a solo project built and maintained by [@abdraufdele](https://github.com/abdraufdele).
 
-Project-owned Solidity files inspected in `src/` declare **MIT** SPDX headers. A root project-wide LICENSE file is absent. **TODO:** confirm/add the intended repository-wide license in a separately authorized change; do not infer that all repository content is MIT.
+Project-owned Solidity files in `src/` are licensed under the **MIT license**.
 
 Upstream code retains its own notices: v4-core includes file-specific BUSL-1.1/MIT, Solmate Owned is AGPL-3.0-only, Safe source includes LGPL-3.0-only, and OpenZeppelin ERC20 is MIT. Foundry libraries, frontend packages and transitive dependencies retain their respective licenses. See [pinned dependency attribution](docs/DEPENDENCIES.md), [viewer package lock](viewer/package-lock.json) and [preserved M1 provenance](experiments/m1/README.md#attribution-and-license-scope). OpenZeppelin is used by the demo ERC20 fixture; its inclusion does not certify the project.
-
-The selected logo and generated PNG graphics were created with the built-in image generation tool; its model name was not disclosed. The explanatory SVGs are original project diagrams. No partner logos or fabricated app captures are used.
